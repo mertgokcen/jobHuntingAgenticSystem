@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.env
+.claude/settings.local.json
+
+# Personal data: never commit
+data/*
+!data/resume/
+data/resume/*
+!data/resume/.gitkeep
+output/
+logs/
