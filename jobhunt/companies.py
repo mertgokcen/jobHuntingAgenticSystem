@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 
 from .config import COMPANIES_FILE
+from .security import safe_async_client
 
 HTTP_TIMEOUT = 20.0
 UA = {"User-Agent": "Mozilla/5.0 (compatible; jobhunt-agent/0.1)", "Accept": "application/json"}
@@ -245,7 +246,7 @@ async def fetch_company_jobs(
 async def search_companies(companies: list[dict], query: str, nl_only: bool = True, limit: int = 10) -> dict[str, Any]:
     with_api = [c for c in companies if c.get("ats")]
     web_only = [c for c in companies if not c.get("ats")]
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=UA, follow_redirects=True) as client:
+    async with safe_async_client(timeout=HTTP_TIMEOUT, headers=UA, follow_redirects=True) as client:
         sem = asyncio.Semaphore(8)
 
         async def one(c):
@@ -271,7 +272,7 @@ async def search_companies(companies: list[dict], query: str, nl_only: bool = Tr
 
 
 async def fetch_posting_text(url: str) -> str:
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=UA, follow_redirects=True) as c:
+    async with safe_async_client(timeout=HTTP_TIMEOUT, headers=UA, follow_redirects=True) as c:
         m = re.match(r"https://([\w-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([^/]+)(/.*)$", url)
         if m:  # Workday pages are JS-rendered; use the JSON endpoint behind them
             tenant, wd, site, path = m.groups()

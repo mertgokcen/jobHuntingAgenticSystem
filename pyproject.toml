@@ -21,6 +21,7 @@ dependencies = [
 [project.optional-dependencies]
 api = [
     "flask>=3.0",
+    "flask-limiter>=3.8",
     "celery[redis]>=5.4",
     "gunicorn>=22",
 ]
@@ -28,6 +29,7 @@ dev = [
     "pytest>=8",
     "respx>=0.21",
     "ruff>=0.6",
+    "pip-audit>=2.7",
 ]
 
 [project.scripts]
@@ -45,11 +47,11 @@ line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "S"]  # S = bandit security rules
 ignore = [
     "E501",   # long prompt strings and tool descriptions are easier to read unwrapped; the formatter handles code
     "SIM108", # ternaries aren't always clearer
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["B011"]
+"tests/*" = ["B011", "S101", "S108"]  # asserts and fake /tmp paths are fine in tests

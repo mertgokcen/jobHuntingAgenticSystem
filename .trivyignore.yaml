@@ -1,0 +1,8 @@
+# Trivy suppressions. Each entry is scoped as narrowly as possible and says why.
+vulnerabilities:
+  - id: CVE-2025-47273
+    purls:
+      - pkg:pypi/setuptools@70.3.0
+    statement: >-
+      False positive. setuptools 70.3.0 appears only in pip's own SBOM (pip/_vendor/bom.cdx.json); it is not
+      installed. The image has setuptools 84.2.1 (see Dockerfile), which Trivy scans separately.

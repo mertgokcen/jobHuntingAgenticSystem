@@ -18,6 +18,7 @@ from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ClaudeSDKClie
 from . import storage
 from .agents import SUBAGENTS
 from .config import EFFORT, MODEL, ROOT
+from .security import agent_hooks, claude_env
 from .session_log import SessionLog
 from .tools import SERVER_NAME, jobhunt_server
 
@@ -57,6 +58,8 @@ def subagent_options(name: str) -> ClaudeAgentOptions:
         setting_sources=[],
         max_budget_usd=TASK_BUDGET_USD,
         max_turns=TASK_MAX_TURNS,
+        env=claude_env(),  # credentials from secret files go to the Claude Code process only
+        hooks=agent_hooks(),  # Read limited to data folders, WebFetch to public addresses
     )
 
 
