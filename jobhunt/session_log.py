@@ -3,6 +3,7 @@ tool, with what input, what came back, replies, costs, and a summary at the end.
 
 One file per app launch: logs/MM_DD_YY_HH_MM.md
 """
+
 from __future__ import annotations
 
 import json
@@ -20,11 +21,10 @@ from claude_agent_sdk import (
     UserMessage,
 )
 
-from .config import ROOT
+from .config import LOG_DIR
 
-LOG_DIR = ROOT / "logs"
-MAX_RESULT_CHARS = 6000   # tool outputs (job lists, postings) are cut after this
-MAX_INPUT_CHARS = 4000    # per tool-input field (e.g. a whole resume) is cut after this
+MAX_RESULT_CHARS = 6000  # tool outputs (job lists, postings) are cut after this
+MAX_INPUT_CHARS = 4000  # per tool-input field (e.g. a whole resume) is cut after this
 
 # Tools whose successful calls are counted in the session summary.
 COUNTED = {
@@ -112,10 +112,11 @@ def _fence(text: str, lang: str = "") -> str:
 
 
 class SessionLog:
-    def __init__(self) -> None:
+    def __init__(self, label: str | None = None) -> None:
+        """`label` is appended to the file name, e.g. a Celery task id, so parallel workers never share a file."""
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         started = datetime.now()
-        base = started.strftime("%m_%d_%y_%H_%M")
+        base = started.strftime("%m_%d_%y_%H_%M") + (f"_{label}" if label else "")
         path, n = LOG_DIR / f"{base}.md", 2
         while path.exists():  # two sessions in the same minute
             path, n = LOG_DIR / f"{base}_{n}.md", n + 1
@@ -126,9 +127,9 @@ class SessionLog:
         self.counts: dict[str, int] = {}
         self.tool_calls = 0
         self.delegations: list[str] = []
-        self._tools: dict[str, tuple[str, str]] = {}   # tool_use_id -> (caller agent, tool name)
-        self._agents: dict[str, str] = {}              # Agent tool_use_id -> subagent name
-        self._inputs: dict[str, dict] = {}             # tool_use_id -> tool input
+        self._tools: dict[str, tuple[str, str]] = {}  # tool_use_id -> (caller agent, tool name)
+        self._agents: dict[str, str] = {}  # Agent tool_use_id -> subagent name
+        self._inputs: dict[str, dict] = {}  # tool_use_id -> tool input
         self._write(f"# Session log · {started:%Y-%m-%d %H:%M}\n")
 
     # ---- low level ----
@@ -194,7 +195,10 @@ class SessionLog:
         else:
             self._tools[block.id] = (caller, block.name)
             self._inputs[block.id] = block.input
-            self._write(f"#### {_now()} · {caller} → tool `{_short(block.name)}`\nInput:\n\n" + _fence(_fmt_input(block.input), "json"))
+            self._write(
+                f"#### {_now()} · {caller} → tool `{_short(block.name)}`\nInput:\n\n"
+                + _fence(_fmt_input(block.input), "json")
+            )
 
     def _tool_result(self, block: ToolResultBlock) -> None:
         caller, name = self._tools.get(block.tool_use_id, ("?", "?"))
@@ -202,7 +206,9 @@ class SessionLog:
         if name.startswith("agent:"):
             sub = name.split(":", 1)[1]
             label = "FAILED" if block.is_error else "finished"
-            self._write(f"#### {_now()} · agent **{sub}** {label}. Output returned to {caller}:\n\n" + _clean_agent_output(text))
+            self._write(
+                f"#### {_now()} · agent **{sub}** {label}. Output returned to {caller}:\n\n" + _clean_agent_output(text)
+            )
             return
         short = _short(name)
         if not block.is_error and short in COUNTED:
@@ -211,19 +217,26 @@ class SessionLog:
             from . import followups
 
             url = self._inputs.get(block.tool_use_id, {}).get("url", "")
-            followups.add_site_failure("site_unreachable", url, _cut(text, 80).replace("\n", " "),
-                                       f"system (WebFetch for {caller})")
+            followups.add_site_failure(
+                "site_unreachable", url, _cut(text, 80).replace("\n", " "), f"system (WebFetch for {caller})"
+            )
             self.counts["auto_issues"] = self.counts.get("auto_issues", 0) + 1
         label = "error" if block.is_error else "result"
         head = None if block.is_error else _headline(short, text)
-        self._write((f"**→ {head}**\n\n" if head else "") + f"{short} {label} (for {caller}):\n\n" + _fence(_cut(text, MAX_RESULT_CHARS)))
+        self._write(
+            (f"**→ {head}**\n\n" if head else "")
+            + f"{short} {label} (for {caller}):\n\n"
+            + _fence(_cut(text, MAX_RESULT_CHARS))
+        )
 
     def close(self) -> None:
         mins = (datetime.now() - self.started).total_seconds() / 60
-        lines = [f"---\n## Session summary · ended {datetime.now():%H:%M}",
-                 f"- Duration: {mins:.0f} min",
-                 f"- Total cost (API-equivalent; on a Claude plan this counts toward your usage limits, not billed per token): ${self.cost:.4f}",
-                 f"- Tool calls: {self.tool_calls}"]
+        lines = [
+            f"---\n## Session summary · ended {datetime.now():%H:%M}",
+            f"- Duration: {mins:.0f} min",
+            f"- Total cost (API-equivalent; on a Claude plan this counts toward your usage limits, not billed per token): ${self.cost:.4f}",
+            f"- Tool calls: {self.tool_calls}",
+        ]
         if self.delegations:
             per = {d: self.delegations.count(d) for d in dict.fromkeys(self.delegations)}
             lines.append("- Agents used: " + ", ".join(f"{k} ×{v}" for k, v in per.items()))
@@ -236,5 +249,7 @@ class SessionLog:
 
         q, i = len(followups.open_questions()), len(followups.open_issues())
         if q or i:
-            lines.append(f"- Open follow-ups now: {q} questions (data/open_questions.md), {i} issues (data/issues_to_check.md)")
+            lines.append(
+                f"- Open follow-ups now: {q} questions (data/open_questions.md), {i} issues (data/issues_to_check.md)"
+            )
         self._write("\n".join(lines))

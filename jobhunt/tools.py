@@ -2,6 +2,7 @@
 
 Tool names exposed to Claude are `mcp__jobhunt__<name>`.
 """
+
 from __future__ import annotations
 
 import html
@@ -48,6 +49,7 @@ def _matches(text: str, terms: list[str]) -> bool:
 
 # ---------- job source fetchers ----------
 
+
 async def _remotive(client: httpx.AsyncClient, query: str, limit: int) -> list[dict]:
     r = await client.get("https://remotive.com/api/remote-jobs", params={"search": query, "limit": limit})
     r.raise_for_status()
@@ -78,8 +80,10 @@ async def _arbeitnow(client: httpx.AsyncClient, query: str, location: str, limit
             hay = " ".join([j.get("title", ""), " ".join(j.get("tags", [])), j.get("description", "")])
             if terms and not _matches(hay, terms):
                 continue
-            if location and location.lower() not in (j.get("location") or "").lower() and not (
-                location.lower() == "remote" and j.get("remote")
+            if (
+                location
+                and location.lower() not in (j.get("location") or "").lower()
+                and not (location.lower() == "remote" and j.get("remote"))
             ):
                 continue
             out.append(
@@ -151,7 +155,9 @@ async def search_job_apis(args: dict[str, Any]) -> dict[str, Any]:
         "properties": {
             "ats": {"type": "string", "enum": ["greenhouse", "lever", "smartrecruiters", "ashby", "workday"]},
             "board": {"type": "string", "description": "Board token / company slug (non-Workday)"},
-            "tenant": {"type": "string"}, "wd": {"type": "string"}, "site": {"type": "string"},
+            "tenant": {"type": "string"},
+            "wd": {"type": "string"},
+            "site": {"type": "string"},
             "keyword": {"type": "string", "description": "Optional keyword filter"},
             "netherlands_only": {"type": "boolean", "description": "Keep only Dutch locations (default false)"},
             "limit": {"type": "integer", "description": "Max results (default 25)"},
@@ -186,9 +192,13 @@ async def search_company_board(args: dict[str, Any]) -> dict[str, Any]:
     {
         "type": "object",
         "properties": {
-            "keyword": {"type": "string", "description": "Role keywords, e.g. 'data engineer' (keep it short: 1-3 words)"},
+            "keyword": {
+                "type": "string",
+                "description": "Role keywords, e.g. 'data engineer' (keep it short: 1-3 words)",
+            },
             "sectors": {
-                "type": "array", "items": {"type": "string"},
+                "type": "array",
+                "items": {"type": "string"},
                 "description": "Optional: banking, fintech, trading, insurance, hightech, tech, ecommerce, telecom, energy, consumer, transport",
             },
             "companies": {"type": "array", "items": {"type": "string"}, "description": "Optional company names"},
@@ -203,17 +213,22 @@ async def search_target_companies(args: dict[str, Any]) -> dict[str, Any]:
     if not selected:
         return _err("no target companies match; see list_target_companies")
     res = await companies.search_companies(
-        selected, args["keyword"], nl_only=args.get("netherlands_only", True) is not False,
+        selected,
+        args["keyword"],
+        nl_only=args.get("netherlands_only", True) is not False,
         limit=max(1, min(int(args.get("limit_per_company") or 5), 30)),
     )
     by_name = {c["name"]: c for c in selected}
     for name, err in res["errors"].items():
         c = by_name.get(name, {})
         followups.add_issue(
-            "search_failed", f"{name} job API failed ({err}) during search", company=name,
+            "search_failed",
+            f"{name} job API failed ({err}) during search",
+            company=name,
             url=c.get("careers_url") or (f"https://{c['domain']}" if c.get("domain") else ""),
             manual_check=f"Check {name}'s careers page yourself. If this keeps failing, its ATS settings in "
-            "data/target_companies.json may be out of date.", agent="system (search_target_companies)",
+            "data/target_companies.json may be out of date.",
+            agent="system (search_target_companies)",
         )
     return _ok(res)
 
@@ -225,11 +240,19 @@ async def search_target_companies(args: dict[str, Any]) -> dict[str, Any]:
 )
 async def list_target_companies(args: dict[str, Any]) -> dict[str, Any]:
     rows = companies.select_companies(sectors=[args["sector"]] if args.get("sector") else None)
-    return _ok([
-        {"name": c["name"], "sector": c.get("sector"), "hq": c.get("hq"),
-         "access": c["ats"]["type"] if c.get("ats") else "web", "careers_url": c.get("careers_url"), "domain": c.get("domain")}
-        for c in rows
-    ])
+    return _ok(
+        [
+            {
+                "name": c["name"],
+                "sector": c.get("sector"),
+                "hq": c.get("hq"),
+                "access": c["ats"]["type"] if c.get("ats") else "web",
+                "careers_url": c.get("careers_url"),
+                "domain": c.get("domain"),
+            }
+            for c in rows
+        ]
+    )
 
 
 @tool(
@@ -244,9 +267,20 @@ async def fetch_job_posting(args: dict[str, Any]) -> dict[str, Any]:
         text = await companies.fetch_posting_text(url)
     except httpx.HTTPStatusError as e:
         code = e.response.status_code
-        kind = "posting_unavailable" if code in (404, 410) else "blocked_or_login_wall" if code in (401, 403, 429) else "site_unreachable"
-        followups.add_site_failure(kind, url, f"HTTP {code}", "system (fetch_job_posting)",
-                                   "Open the listed postings in your browser to check whether they still exist.")
+        kind = (
+            "posting_unavailable"
+            if code in (404, 410)
+            else "blocked_or_login_wall"
+            if code in (401, 403, 429)
+            else "site_unreachable"
+        )
+        followups.add_site_failure(
+            kind,
+            url,
+            f"HTTP {code}",
+            "system (fetch_job_posting)",
+            "Open the listed postings in your browser to check whether they still exist.",
+        )
         return _err(f"HTTP {code}; try WebFetch instead (logged to issues_to_check.md)")
     except httpx.HTTPError as e:
         followups.add_site_failure("site_unreachable", url, type(e).__name__, "system (fetch_job_posting)")
@@ -257,6 +291,7 @@ async def fetch_job_posting(args: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------- job tracker ----------
+
 
 @tool(
     "save_job",
@@ -299,8 +334,20 @@ async def save_job_tool(args: dict[str, Any]) -> dict[str, Any]:
 async def list_saved_jobs(args: dict[str, Any]) -> dict[str, Any]:
     status = args.get("status")
     jobs = [j for j in storage.load_jobs() if not status or j.get("status") == status]
-    keys = ("id", "title", "job_function", "company", "location", "status", "applied_date", "fit_score", "url",
-            "resume_path", "letter_path", "decision_reason")
+    keys = (
+        "id",
+        "title",
+        "job_function",
+        "company",
+        "location",
+        "status",
+        "applied_date",
+        "fit_score",
+        "url",
+        "resume_path",
+        "letter_path",
+        "decision_reason",
+    )
     return _ok([{k: j.get(k) for k in keys} for j in jobs] or "No saved jobs yet.")
 
 
@@ -341,6 +388,7 @@ async def update_job_status(args: dict[str, Any]) -> dict[str, Any]:
 
 # ---------- candidate & documents ----------
 
+
 @tool(
     "get_candidate_profile",
     "Return the candidate's profile (goals, preferences, constraints) and the full text of every base resume "
@@ -353,13 +401,13 @@ async def get_candidate_profile(args: dict[str, Any]) -> dict[str, Any]:
     profile = storage.read_profile()
     resumes = storage.list_base_resumes()
     if not profile and not resumes:
-        return _err("No profile or resume found. Ask the user to fill data/profile.md and put a resume in data/resume/.")
+        return _err(
+            "No profile or resume found. Ask the user to fill data/profile.md and put a resume in data/resume/."
+        )
     parts = [f"# PROFILE (data/profile.md)\n{profile or '(empty)'}"]
     learned = learning.read_learned()
     if learned.strip():
-        parts.append(
-            "# LEARNED PREFERENCES (from the user's past decisions; profile.md wins on conflict)\n" + learned
-        )
+        parts.append("# LEARNED PREFERENCES (from the user's past decisions; profile.md wins on conflict)\n" + learned)
     if args.get("include_resumes") is False and resumes:
         one = storage.find_base_resume(None)  # the generic variant
         others = [p.name for p in resumes if p != one]
@@ -392,8 +440,7 @@ async def save_document(args: dict[str, Any]) -> dict[str, Any]:
     folder = f"{job['company']}-{job['title']}-{job['id']}" if job else "general"
     path = storage.save_output(folder, args["kind"], args["content"])
     if job:
-        docs = job.get("documents", []) + [str(path)]
-        storage.update_job(job["id"], documents=docs)
+        storage.add_job_document(job["id"], str(path))
     return _ok({"saved_to": str(path)})
 
 
@@ -457,6 +504,7 @@ async def save_motivation_letter(args: dict[str, Any]) -> dict[str, Any]:
 
 # ---------- learning loop ----------
 
+
 @tool(
     "record_decision",
     "Log a decision the user made and WHY, so the system learns their preferences over time. Use it for applying, "
@@ -470,7 +518,8 @@ async def save_motivation_letter(args: dict[str, Any]) -> dict[str, Any]:
             "reasons": {"type": "string", "description": "Why, in the user's words (or 'no reason given')"},
             "job_id": {"type": "string", "description": "Saved job id, if the decision is about one job"},
             "tags": {
-                "type": "array", "items": {"type": "string"},
+                "type": "array",
+                "items": {"type": "string"},
                 "description": "Short normalized factors, e.g. 'salary-too-low', 'requires-dutch', 'banking', 'commute', 'ai-role'",
             },
             "applied_date": {"type": "string", "description": "YYYY-MM-DD, for 'applied' if not today"},
@@ -485,10 +534,15 @@ async def record_decision(args: dict[str, Any]) -> dict[str, Any]:
         if not job:
             return _err(f"no job with id {args['job_id']}")
         status = learning.STATUS_FOR.get(args["decision"])
-        job = storage.update_job(
-            job["id"], status=status, decision_reason=args["reasons"],
-            applied_date=args.get("applied_date") if args["decision"] == "applied" else None,
-        ) or job
+        job = (
+            storage.update_job(
+                job["id"],
+                status=status,
+                decision_reason=args["reasons"],
+                applied_date=args.get("applied_date") if args["decision"] == "applied" else None,
+            )
+            or job
+        )
     learning.record_decision(args["decision"], args["reasons"], job, args.get("tags"))
     pending = learning.pending_reflection()
     out: dict[str, Any] = {"logged": True, "decisions_since_last_reflection": pending}
@@ -507,11 +561,13 @@ async def record_decision(args: dict[str, Any]) -> dict[str, Any]:
     {"type": "object", "properties": {"limit": {"type": "integer", "description": "Default 100"}}},
 )
 async def get_decision_log(args: dict[str, Any]) -> dict[str, Any]:
-    return _ok({
-        "counts": learning.decision_counts(),
-        "decisions": learning.load_decisions(int(args.get("limit") or 100)),
-        "current_learned_preferences": learning.read_learned(),
-    })
+    return _ok(
+        {
+            "counts": learning.decision_counts(),
+            "decisions": learning.load_decisions(int(args.get("limit") or 100)),
+            "current_learned_preferences": learning.read_learned(),
+        }
+    )
 
 
 @tool(
@@ -541,6 +597,7 @@ async def update_learned_preferences(args: dict[str, Any]) -> dict[str, Any]:
 
 # ---------- follow-ups for the user ----------
 
+
 @tool(
     "log_question",
     "Record something you are UNSURE the user would accept, for the user to decide later. Examples: the role needs "
@@ -561,8 +618,9 @@ async def update_learned_preferences(args: dict[str, Any]) -> dict[str, Any]:
 )
 async def log_question(args: dict[str, Any]) -> dict[str, Any]:
     job = storage.get_job(args["job_id"]) if args.get("job_id") else None
-    q = followups.add_question(args["question"], args.get("context", ""), args.get("agent", ""), job,
-                               args.get("assumption", ""))
+    q = followups.add_question(
+        args["question"], args.get("context", ""), args.get("agent", ""), job, args.get("assumption", "")
+    )
     return _ok({"logged": q["id"], "file": str(followups.QUESTIONS_MD)})
 
 
@@ -579,7 +637,10 @@ async def log_question(args: dict[str, Any]) -> dict[str, Any]:
             "description": {"type": "string"},
             "url": {"type": "string"},
             "company": {"type": "string"},
-            "manual_check": {"type": "string", "description": "What the user can do, e.g. 'open the page and look for data roles'"},
+            "manual_check": {
+                "type": "string",
+                "description": "What the user can do, e.g. 'open the page and look for data roles'",
+            },
             "job_id": {"type": "string"},
             "agent": {"type": "string"},
         },
@@ -588,8 +649,15 @@ async def log_question(args: dict[str, Any]) -> dict[str, Any]:
 )
 async def report_issue(args: dict[str, Any]) -> dict[str, Any]:
     job = storage.get_job(args["job_id"]) if args.get("job_id") else None
-    i = followups.add_issue(args["kind"], args["description"], args.get("url", ""), args.get("company", ""),
-                            args.get("manual_check", ""), args.get("agent", ""), job)
+    i = followups.add_issue(
+        args["kind"],
+        args["description"],
+        args.get("url", ""),
+        args.get("company", ""),
+        args.get("manual_check", ""),
+        args.get("agent", ""),
+        job,
+    )
     return _ok({"logged": i["id"], "file": str(followups.ISSUES_MD)})
 
 
@@ -617,8 +685,15 @@ async def answer_question(args: dict[str, Any]) -> dict[str, Any]:
     return _ok({"answered": q["id"], "decisions_since_last_reflection": learning.pending_reflection()})
 
 
-@tool("close_issue", "Mark an issue (e.g. I2) as done, with an optional note.", {
-    "type": "object", "properties": {"issue_id": {"type": "string"}, "note": {"type": "string"}}, "required": ["issue_id"]})
+@tool(
+    "close_issue",
+    "Mark an issue (e.g. I2) as done, with an optional note.",
+    {
+        "type": "object",
+        "properties": {"issue_id": {"type": "string"}, "note": {"type": "string"}},
+        "required": ["issue_id"],
+    },
+)
 async def close_issue(args: dict[str, Any]) -> dict[str, Any]:
     i = followups.close_issue(args["issue_id"], args.get("note", ""))
     return _ok({"closed": i["id"]}) if i else _err(f"no issue {args['issue_id']}")

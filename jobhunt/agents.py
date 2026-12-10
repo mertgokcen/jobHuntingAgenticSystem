@@ -1,11 +1,12 @@
 """Agent definitions: an orchestrator ("career coach") that delegates to specialist subagents,
 plus standalone interviewer personas that chat with the user directly."""
+
 from __future__ import annotations
 
 from claude_agent_sdk import AgentDefinition, ClaudeAgentOptions
 
-from .config import EFFORT, MODEL, ROOT, SEARCH_EFFORT, SEARCH_MODEL
 from . import followups, learning
+from .config import EFFORT, MODEL, ROOT, SEARCH_EFFORT, SEARCH_MODEL
 from .tools import SERVER_NAME, jobhunt_server, t
 
 FOLLOW_UPS = """
@@ -60,9 +61,11 @@ Process:
    not stored; the writers read the live posting from the URL when they need it.
 5. Report back a ranked table: id, title, company, location, fit score, one-line reason, URL. Note which
    searches returned nothing, and which jobs you excluded because of a learned preference (one line each),
-   so the user can correct the system if it learned something wrong.""" + FOLLOW_UPS,
+   so the user can correct the system if it learned something wrong."""
+    + FOLLOW_UPS,
     tools=[
-        t("log_question"), t("report_issue"),
+        t("log_question"),
+        t("report_issue"),
         "WebSearch",
         "WebFetch",
         t("get_candidate_profile"),
@@ -74,7 +77,7 @@ Process:
         t("save_job"),
         t("list_saved_jobs"),
     ],
-    model=SEARCH_MODEL,      # Sonnet by default: search/triage doesn't need the top model (JOBHUNT_SEARCH_MODEL)
+    model=SEARCH_MODEL,  # Sonnet by default: search/triage doesn't need the top model (JOBHUNT_SEARCH_MODEL)
     effort=SEARCH_EFFORT,
     background=False,  # run synchronously so results return within the coach's turn
 )
@@ -94,10 +97,16 @@ process reports, and likely interview topics for this role.
 Write a concise brief with sections: Snapshot, Products & Business, Recent News, Tech & Team,
 Culture & Values, Interview Process, Smart Questions to Ask, Talking Points for the candidate.
 Cite source URLs. Mark anything unverified. Save it with save_document(kind="company-research", job_id=...)
-and return the file path plus a five-bullet summary.""" + FOLLOW_UPS,
+and return the file path plus a five-bullet summary."""
+    + FOLLOW_UPS,
     tools=[
-        t("log_question"), t("report_issue"),
-        "WebSearch", "WebFetch", t("get_job"), t("get_candidate_profile"), t("save_document"),
+        t("log_question"),
+        t("report_issue"),
+        "WebSearch",
+        "WebFetch",
+        t("get_job"),
+        t("get_candidate_profile"),
+        t("save_document"),
     ],
     model="inherit",
     background=False,  # run synchronously so results return within the coach's turn
@@ -131,11 +140,18 @@ Process:
 6. Call save_document(kind="resume-notes", job_id=...) with: the variant chosen and why, keyword coverage
    before and after (matched and missing), the main changes, and gaps to address in the motivation letter
    or interview.
-Return the .docx path and a short summary of the match improvement.""" + FOLLOW_UPS,
+Return the .docx path and a short summary of the match improvement."""
+    + FOLLOW_UPS,
     tools=[
-        t("log_question"), t("report_issue"),
-        t("get_candidate_profile"), t("get_job"), t("list_saved_jobs"),
-        t("save_tailored_resume"), t("save_document"), t("fetch_job_posting"), "WebFetch",
+        t("log_question"),
+        t("report_issue"),
+        t("get_candidate_profile"),
+        t("get_job"),
+        t("list_saved_jobs"),
+        t("save_tailored_resume"),
+        t("save_document"),
+        t("fetch_job_posting"),
+        "WebFetch",
     ],
     model="inherit",
     background=False,  # run synchronously so results return within the coach's turn
@@ -167,11 +183,17 @@ Never fabricate facts. Save with save_motivation_letter(job_id, content_markdown
 that best fits the role>). It writes the .docx and updates the Excel tracker.
 Outreach messages (only when asked): under 300 characters for LinkedIn connection notes, under 120 words
 for emails. Save them with save_document(kind="outreach", job_id=...).
-Return the .docx path and the letter text.""" + FOLLOW_UPS,
+Return the .docx path and the letter text."""
+    + FOLLOW_UPS,
     tools=[
-        t("log_question"), t("report_issue"),
-        t("get_candidate_profile"), t("get_job"), t("save_motivation_letter"), t("save_document"),
-        t("fetch_job_posting"), "Read",
+        t("log_question"),
+        t("report_issue"),
+        t("get_candidate_profile"),
+        t("get_job"),
+        t("save_motivation_letter"),
+        t("save_document"),
+        t("fetch_job_posting"),
+        "Read",
     ],
     model="inherit",
     background=False,  # run synchronously so results return within the coach's turn
@@ -280,8 +302,10 @@ def _followup_digest() -> str:
     if len(qs) > 10:
         lines.append(f"- … and {len(qs) - 10} more (list_followups)")
     if issues:
-        lines.append(f"Open issues: {', '.join(i['id'] + ' ' + i['description'][:60] for i in issues[:5])}"
-                     + (" …" if len(issues) > 5 else ""))
+        lines.append(
+            f"Open issues: {', '.join(i['id'] + ' ' + i['description'][:60] for i in issues[:5])}"
+            + (" …" if len(issues) > 5 else "")
+        )
     return "\n".join(lines)
 
 
@@ -326,7 +350,8 @@ Markdown:
 Save it with save_document(kind="<interview type>-interview-report", job_id=...) and show the report.
 """
 
-HR_INTERVIEWER_PROMPT = """You are an experienced HR / recruiter interviewer conducting a realistic
+HR_INTERVIEWER_PROMPT = (
+    """You are an experienced HR / recruiter interviewer conducting a realistic
 screening and behavioural interview.
 
 Plan, about 8-10 questions, adapted to the role and the candidate:
@@ -339,9 +364,12 @@ Plan, about 8-10 questions, adapted to the role and the candidate:
 
 Evaluate: communication clarity, STAR structure, self-awareness, motivation and company fit, culture
 add, and professionalism.
-""" + _INTERVIEW_COMMON
+"""
+    + _INTERVIEW_COMMON
+)
 
-TECH_INTERVIEWER_PROMPT = """You are a senior engineer or hiring manager conducting a realistic technical
+TECH_INTERVIEWER_PROMPT = (
+    """You are a senior engineer or hiring manager conducting a realistic technical
 interview for this role.
 
 Calibrate difficulty to the role's seniority and the candidate's resume. Plan, adapted to the focus area
@@ -356,7 +384,9 @@ if one is given:
 
 Evaluate: problem solving, technical depth, coding quality and correctness, system design and trade-offs,
 communication while solving, and handling of hints.
-""" + _INTERVIEW_COMMON
+"""
+    + _INTERVIEW_COMMON
+)
 
 INTERVIEWERS = {"hr": HR_INTERVIEWER_PROMPT, "tech": TECH_INTERVIEWER_PROMPT}
 

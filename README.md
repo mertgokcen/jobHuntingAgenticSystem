@@ -56,7 +56,7 @@ Interviewers run as separate sessions, not subagents, because they need to talk 
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt   # or: pip install -e ".[api,dev]" for tests and linting
 ```
 
 Auth: the SDK bundles the Claude Code CLI and uses its login. If you are already signed in to Claude Code, it works as-is. Otherwise set `ANTHROPIC_API_KEY`.
@@ -83,6 +83,58 @@ I got an interview invite from Stripe        # coach updates the tracker
 ```
 
 During an interview: answer normally, type `"""` for multi-line answers such as code, `/end` for the evaluation report, and `/abort` to quit without a report.
+
+## HTTP API and background worker
+
+A small Flask API ([jobhunt/api.py](jobhunt/api.py)) exposes the tracker and starts agent runs on a Celery worker ([jobhunt/worker.py](jobhunt/worker.py)), with Redis as the queue. Agent runs take minutes, so `POST /tasks/...` returns a task id right away and you poll `GET /tasks/<id>`.
+
+```
+GET   /health                                  GET  /followups
+GET   /jobs?status=applied                     POST /tasks/search    {"query", "location"?, "notes"?}
+GET   /jobs/<id>                               POST /tasks/research  {"company", "job_id"?}
+PATCH /jobs/<id>  {"status","reason","applied_date","notes"}   POST /tasks/tailor  {"job_id"}
+GET   /jobs/<id>/documents/resume|letter       GET  /tasks/<task_id>
+```
+
+- A `PATCH` that changes the status or gives a reason is logged to the learning loop, the same as `/applied` and `/skip`.
+- Each task runs one specialist directly ([jobhunt/runner.py](jobhunt/runner.py)) with its own log in `logs/`. `tailor` runs the resume and letter writers in parallel and marks the job `shortlisted`.
+- Tasks are never retried automatically, because a failed run has already cost money. Each run is capped by `JOBHUNT_TASK_BUDGET_USD` (default $5), `JOBHUNT_TASK_MAX_TURNS` and `JOBHUNT_TASK_TIME_LIMIT`.
+- Mock interviews stay in the CLI because they need you answering turn by turn.
+- The API serves your personal data. It binds to localhost. Set `JOBHUNT_API_KEY` to require an `X-API-Key` header.
+
+### With Docker Compose
+
+```bash
+cp .env.example .env        # set ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`
+docker compose up --build   # API on http://localhost:8000, worker, Redis
+docker compose run --rm cli # the interactive coach
+docker compose --profile monitoring up flower   # task dashboard on http://127.0.0.1:5555
+
+curl -X POST localhost:8000/tasks/search -H 'content-type: application/json' -d '{"query":"data engineer","location":"Utrecht"}'
+```
+
+`./data`, `./output` and `./logs` are mounted into the containers, so the CLI and the API see the same files. All writes go through a file lock ([jobhunt/locking.py](jobhunt/locking.py)), but that lock doesn't reach across the Docker Desktop VM. While the worker is running, use `docker compose run --rm cli` instead of the CLI on your Mac.
+
+Documents written in the container record paths like `/app/data/...`. The API remaps them when you download, but those hyperlinks in the Excel tracker won't open on your Mac.
+
+### Without Docker
+
+```bash
+pip install -e ".[api]"
+redis-server &
+celery -A jobhunt.worker worker --loglevel=info --concurrency=2 &
+flask --app jobhunt.api run --port 8000   # 5000 is taken by AirPlay on macOS
+```
+
+## Development
+
+```bash
+pip install -e ".[api,dev]"
+pytest                          # never calls Claude or the job sites: the SDK client and HTTP are faked
+ruff check . && ruff format .
+```
+
+Tests use a temporary data folder (`JOBHUNT_DATA_DIR`, also `JOBHUNT_OUTPUT_DIR` and `JOBHUNT_LOG_DIR`), so your real data is never touched. GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the linter, the tests on Python 3.11–3.13, and a Docker build with a smoke test of the image.
 
 ## Applications & tracker
 

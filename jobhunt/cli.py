@@ -1,8 +1,9 @@
 """Interactive terminal app.
 
-  python -m jobhunt                         # chat with the career coach (orchestrator)
-  python -m jobhunt interview hr  --job ID  # jump straight into a mock interview
+python -m jobhunt                         # chat with the career coach (orchestrator)
+python -m jobhunt interview hr  --job ID  # jump straight into a mock interview
 """
+
 from __future__ import annotations
 
 import argparse
@@ -12,9 +13,9 @@ import subprocess
 import sys
 
 from claude_agent_sdk import (
+    TERMINAL_TASK_STATUSES,
     AssistantMessage,
     ClaudeSDKClient,
-    TERMINAL_TASK_STATUSES,
     ResultMessage,
     TaskNotificationMessage,
     TaskStartedMessage,
@@ -27,9 +28,9 @@ from rich.markdown import Markdown
 from rich.table import Table
 
 from . import followups, learning, storage
-from .session_log import SessionLog
 from .agents import coach_options, interviewer_options
-from .config import MODEL, PROFILE_FILE, RESUME_DIR, TRACKER_FILE
+from .config import MODEL, PROFILE_FILE, RESUME_DIR, TRACKER_FILE, ensure_dirs
+from .session_log import SessionLog
 
 console = Console()
 LOG: SessionLog | None = None  # created per app launch in main()
@@ -41,6 +42,7 @@ def log(kind: str, *args) -> None:
     """Forward an event to the session log if one is open."""
     if LOG is not None:
         getattr(LOG, kind)(*args)
+
 
 HELP = """[bold]Commands[/bold]
   [cyan]/jobs [status][/cyan]                  show the job tracker
@@ -66,6 +68,7 @@ Multi-line input: type \"\"\" then your text, and end with \"\"\" on its own lin
 # ---------------------------------------------------------------------------
 # I/O helpers
 # ---------------------------------------------------------------------------
+
 
 async def read_input(prompt: str) -> str:
     line = await asyncio.to_thread(console.input, prompt)
@@ -112,9 +115,11 @@ async def stream_response(client: ClaudeSDKClient, label: str) -> None:
 def _render(msg, label: str, status, active: set[str]) -> None:
     if isinstance(msg, TaskStartedMessage):
         active.add(msg.task_id)
-    elif isinstance(msg, TaskNotificationMessage):
-        active.discard(msg.task_id)
-    elif isinstance(msg, TaskUpdatedMessage) and (msg.status or msg.patch.get("status")) in TERMINAL_TASK_STATUSES:
+    elif (
+        isinstance(msg, TaskNotificationMessage)
+        or isinstance(msg, TaskUpdatedMessage)
+        and (msg.status or msg.patch.get("status")) in TERMINAL_TASK_STATUSES
+    ):
         active.discard(msg.task_id)
     elif isinstance(msg, AssistantMessage):
         sub = msg.parent_tool_use_id is not None  # message emitted inside a subagent
@@ -153,9 +158,14 @@ def show_jobs(status: str | None = None) -> None:
         table.add_column(col)
     for j in jobs:
         table.add_row(
-            j["id"], j.get("company", ""), j.get("job_function") or j.get("title", ""),
-            j.get("status", ""), j.get("applied_date") or "", str(j.get("fit_score") or ""),
-            "✓" if j.get("resume_path") else "", "✓" if j.get("letter_path") else "",
+            j["id"],
+            j.get("company", ""),
+            j.get("job_function") or j.get("title", ""),
+            j.get("status", ""),
+            j.get("applied_date") or "",
+            str(j.get("fit_score") or ""),
+            "✓" if j.get("resume_path") else "",
+            "✓" if j.get("letter_path") else "",
         )
     console.print(table)
     console.print(f"[dim]Excel tracker: {TRACKER_FILE}[/dim]")
@@ -182,7 +192,9 @@ async def log_job_decision(cmd: str, args: list[str]) -> None:
     question = "Why did you apply?" if decision == "applied" else "Why not?"
     reason = (await read_input(f"[bold cyan]{question}[/bold cyan] [dim](Enter to skip)[/dim] ")).strip()
     job = storage.update_job(
-        job["id"], status=learning.STATUS_FOR[decision], decision_reason=reason or None,
+        job["id"],
+        status=learning.STATUS_FOR[decision],
+        decision_reason=reason or None,
         applied_date=args[1] if decision == "applied" and len(args) > 1 else None,
     )
     learning.record_decision(decision, reason or "no reason given", job, source="cli")
@@ -191,14 +203,18 @@ async def log_job_decision(cmd: str, args: list[str]) -> None:
     log("event", f"{cmd} {job['id']}: {label} marked **{job['status']}**{when}. Reason: {reason or 'no reason given'}")
     pending = learning.pending_reflection()
     if pending >= learning.REFLECT_EVERY:
-        console.print(f"[dim]{pending} new decisions since the last reflection. Type /reflect to update learned preferences.[/dim]")
+        console.print(
+            f"[dim]{pending} new decisions since the last reflection. Type /reflect to update learned preferences.[/dim]"
+        )
 
 
 def show_learned() -> None:
     learning.ensure_learned_file()
     console.print(Markdown(learning.read_learned()))
     counts = learning.decision_counts()
-    console.print(f"[dim]Decisions logged: {counts or 'none'} · since last reflection: {learning.pending_reflection()}[/dim]")
+    console.print(
+        f"[dim]Decisions logged: {counts or 'none'} · since last reflection: {learning.pending_reflection()}[/dim]"
+    )
 
 
 def show_followups(which: str) -> None:
@@ -208,18 +224,27 @@ def show_followups(which: str) -> None:
         if not qs:
             console.print("[green]No open questions.[/green]")
         for q in qs:
-            job = f" [dim]({q.get('company')} · {q.get('job_function')} · {q.get('job_id')})[/dim]" if q.get("job_id") else ""
+            job = (
+                f" [dim]({q.get('company')} · {q.get('job_function')} · {q.get('job_id')})[/dim]"
+                if q.get("job_id")
+                else ""
+            )
             console.print(f"[bold]{q['id']}[/bold] {q['question']}{job}")
             if q.get("assumption"):
                 console.print(f"    [dim]assumed for now: {q['assumption']}[/dim]")
         if qs:
-            console.print('[dim]Answer in the chat, e.g. "Q1: yes, that\'s fine". Full list: data/open_questions.md[/dim]')
+            console.print(
+                '[dim]Answer in the chat, e.g. "Q1: yes, that\'s fine". Full list: data/open_questions.md[/dim]'
+            )
     else:
         issues = followups.open_issues()
         if not issues:
             console.print("[green]No open issues.[/green]")
         for i in issues:
-            console.print(f"[bold]{i['id']}[/bold] {i['description']}" + (f"\n    [link={i['url']}]{i['url']}[/link]" if i.get("url") else ""))
+            console.print(
+                f"[bold]{i['id']}[/bold] {i['description']}"
+                + (f"\n    [link={i['url']}]{i['url']}[/link]" if i.get("url") else "")
+            )
             if i.get("manual_check"):
                 console.print(f"    [dim]→ {i['manual_check']}[/dim]")
         if issues:
@@ -233,16 +258,21 @@ def check_setup() -> None:
     if not profile.strip():
         console.print(f"[yellow]⚠ Fill in {PROFILE_FILE} with your target roles and preferences.[/yellow]")
     elif placeholders := re.findall(r"<[^>]+>", profile):
-        console.print(f"[yellow]⚠ {PROFILE_FILE.name} still has unfilled placeholders: {', '.join(placeholders)[:120]}[/yellow]")
+        console.print(
+            f"[yellow]⚠ {PROFILE_FILE.name} still has unfilled placeholders: {', '.join(placeholders)[:120]}[/yellow]"
+        )
     followups.ensure_files()
     q, i = len(followups.open_questions()), len(followups.open_issues())
     if q or i:
-        console.print(f"[magenta]📋 {q} open question(s) for you (/questions) · {i} issue(s) to check (/issues)[/magenta]")
+        console.print(
+            f"[magenta]📋 {q} open question(s) for you (/questions) · {i} issue(s) to check (/issues)[/magenta]"
+        )
 
 
 # ---------------------------------------------------------------------------
 # Modes
 # ---------------------------------------------------------------------------
+
 
 async def run_interview(kind: str, job_id: str | None, focus: str | None) -> None:
     if job_id and not storage.get_job(job_id):
@@ -252,7 +282,9 @@ async def run_interview(kind: str, job_id: str | None, focus: str | None) -> Non
     title = f"{job['title']} @ {job['company']}" if job else "general practice"
     console.rule(f"[bold magenta]{kind.upper()} interview · {title}[/bold magenta]")
     log("section", f"{kind.upper()} mock interview · {title}" + (f" · focus: {focus}" if focus else ""))
-    console.print("[dim]Answer as you would in a real interview. /end finishes and gives you a scored report. /abort quits without a report.[/dim]")
+    console.print(
+        "[dim]Answer as you would in a real interview. /end finishes and gives you a scored report. /abort quits without a report.[/dim]"
+    )
 
     kickoff = (
         f"Start the {'HR / behavioural' if kind == 'hr' else 'technical'} interview now. "
@@ -353,6 +385,7 @@ def main() -> None:
     sub.add_parser("jobs", help="show the job tracker")
     sub.add_parser("tracker", help="rebuild and open the Excel tracker")
     a = parser.parse_args()
+    ensure_dirs()
     global LOG
     if a.cmd in (None, "interview"):
         LOG = SessionLog()

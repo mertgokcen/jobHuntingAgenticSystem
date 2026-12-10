@@ -12,3 +12,8 @@ data/resume/*
 !data/resume/.gitkeep
 output/
 logs/
+
+# Tooling
+*.egg-info/
+.pytest_cache/
+.ruff_cache/

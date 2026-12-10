@@ -4,6 +4,7 @@
 - data/learned_preferences.md  the coach's current understanding, rewritten during reflection
 - data/learned_history/        previous versions of learned_preferences.md
 """
+
 from __future__ import annotations
 
 import json
@@ -11,28 +12,45 @@ from datetime import datetime
 from typing import Any
 
 from .config import DECISIONS_FILE, LEARNED_FILE, LEARNED_HISTORY_DIR, LEARNING_STATE_FILE
+from .locking import locked
 
 DECISIONS = [
-    "applied",          # user applied
-    "skipped",          # user decided not to apply to a found/suggested job
-    "not_interested",   # feedback on a suggestion or a whole category ("no consulting roles")
-    "withdrew",         # pulled out of a process
-    "interview",        # got an interview invite (outcome)
-    "rejected",         # company rejected the user (outcome)
-    "offer",            # got an offer (outcome)
+    "applied",  # user applied
+    "skipped",  # user decided not to apply to a found/suggested job
+    "not_interested",  # feedback on a suggestion or a whole category ("no consulting roles")
+    "withdrew",  # pulled out of a process
+    "interview",  # got an interview invite (outcome)
+    "rejected",  # company rejected the user (outcome)
+    "offer",  # got an offer (outcome)
     "accepted_offer",
     "declined_offer",
-    "feedback",         # any other preference statement ("I'd rather not commute to Amsterdam daily")
+    "feedback",  # any other preference statement ("I'd rather not commute to Amsterdam daily")
 ]
 # Tracker status implied by a decision.
 STATUS_FOR = {
-    "applied": "applied", "skipped": "archived", "not_interested": "archived", "withdrew": "archived",
-    "interview": "interviewing", "rejected": "rejected", "offer": "offer",
-    "accepted_offer": "offer", "declined_offer": "archived",
+    "applied": "applied",
+    "skipped": "archived",
+    "not_interested": "archived",
+    "withdrew": "archived",
+    "interview": "interviewing",
+    "rejected": "rejected",
+    "offer": "offer",
+    "accepted_offer": "offer",
+    "declined_offer": "archived",
 }
 REFLECT_EVERY = 3  # decisions between automatic reflection prompts
 
-SNAPSHOT_FIELDS = ("company", "job_function", "title", "location", "fit_score", "salary", "source", "url", "resume_path")
+SNAPSHOT_FIELDS = (
+    "company",
+    "job_function",
+    "title",
+    "location",
+    "fit_score",
+    "salary",
+    "source",
+    "url",
+    "resume_path",
+)
 
 LEARNED_TEMPLATE = """# Learned Preferences
 _Maintained by the career coach from your decisions. Your explicit profile (profile.md) always wins over this file._
@@ -73,6 +91,7 @@ def pending_reflection() -> int:
     return len(load_decisions()) - _state().get("reflected_at_count", 0)
 
 
+@locked
 def record_decision(
     decision: str,
     reasons: str,
@@ -99,6 +118,7 @@ def read_learned() -> str:
     return LEARNED_FILE.read_text(encoding="utf-8") if LEARNED_FILE.exists() else ""
 
 
+@locked
 def write_learned(content: str, change_summary: str) -> None:
     if LEARNED_FILE.exists():
         LEARNED_HISTORY_DIR.mkdir(parents=True, exist_ok=True)
@@ -107,11 +127,14 @@ def write_learned(content: str, change_summary: str) -> None:
     LEARNED_FILE.write_text(content.rstrip() + "\n", encoding="utf-8")
     state = _state()
     state["reflected_at_count"] = len(load_decisions())
-    state.setdefault("changes", []).append({"ts": datetime.now().isoformat(timespec="seconds"), "summary": change_summary})
+    state.setdefault("changes", []).append(
+        {"ts": datetime.now().isoformat(timespec="seconds"), "summary": change_summary}
+    )
     state["changes"] = state["changes"][-50:]
     _save_state(state)
 
 
+@locked
 def ensure_learned_file() -> None:
     if not LEARNED_FILE.exists():
         LEARNED_FILE.write_text(LEARNED_TEMPLATE, encoding="utf-8")
