@@ -145,7 +145,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         elif mode == "api_key":
             given = request.headers.get("X-API-Key", "")
             if not hmac.compare_digest(given.encode(), app.config["API_KEY"].encode()):
-                audit.warning("denied bad-api-key ip=%s path=%s", request.remote_addr, _log_safe(request.path))
+                audit.warning(
+                    "denied bad-api-key ip=%s path=%s", _log_safe(request.remote_addr), _log_safe(request.path)
+                )
                 abort(401, "missing or wrong X-API-Key")
             g.user = "api-key"
         else:
@@ -171,7 +173,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             audit.info(
                 "user=%s %s %s -> %s",
                 _log_safe(getattr(g, "user", None)),
-                request.method,
+                _log_safe(request.method),
                 _log_safe(request.path),
                 response.status_code,
             )
