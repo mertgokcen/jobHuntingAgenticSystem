@@ -3,6 +3,7 @@
 Supported ATS APIs (all public, no auth): Greenhouse, Lever, SmartRecruiters, Ashby, Workday.
 Companies without a usable API carry a careers_url / domain for the agent to search with WebSearch/WebFetch.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -19,11 +20,43 @@ HTTP_TIMEOUT = 20.0
 UA = {"User-Agent": "Mozilla/5.0 (compatible; jobhunt-agent/0.1)", "Accept": "application/json"}
 
 NL_PLACES = [
-    "netherlands", "nederland", "holland", "amsterdam", "amstelveen", "rotterdam", "utrecht", "eindhoven",
-    "veldhoven", "the hague", "den haag", "hague", "delft", "leiden", "groningen", "nijmegen", "arnhem",
-    "zwolle", "breda", "tilburg", "den bosch", "'s-hertogenbosch", "s-hertogenbosch", "haarlem", "hoofddorp",
-    "schiphol", "almere", "apeldoorn", "enschede", "maastricht", "best", "drachten", "zaandam", "diemen",
-    "hilversum", "amersfoort", "nl",
+    "netherlands",
+    "nederland",
+    "holland",
+    "amsterdam",
+    "amstelveen",
+    "rotterdam",
+    "utrecht",
+    "eindhoven",
+    "veldhoven",
+    "the hague",
+    "den haag",
+    "hague",
+    "delft",
+    "leiden",
+    "groningen",
+    "nijmegen",
+    "arnhem",
+    "zwolle",
+    "breda",
+    "tilburg",
+    "den bosch",
+    "'s-hertogenbosch",
+    "s-hertogenbosch",
+    "haarlem",
+    "hoofddorp",
+    "schiphol",
+    "almere",
+    "apeldoorn",
+    "enschede",
+    "maastricht",
+    "best",
+    "drachten",
+    "zaandam",
+    "diemen",
+    "hilversum",
+    "amersfoort",
+    "nl",
 ]
 _NL_RE = re.compile(r"\b(" + "|".join(re.escape(p) for p in NL_PLACES) + r")\b", re.I)
 
@@ -54,6 +87,7 @@ def _match(text: str, terms: list[str]) -> bool:
 # Registry
 # ---------------------------------------------------------------------------
 
+
 def load_companies() -> list[dict[str, Any]]:
     if not COMPANIES_FILE.exists():
         return []
@@ -78,12 +112,18 @@ def select_companies(names: list[str] | None = None, sectors: list[str] | None =
 # `query` is applied server-side where the API supports it, else client-side.
 # ---------------------------------------------------------------------------
 
+
 async def _greenhouse(c: httpx.AsyncClient, ats: dict, query: str) -> list[dict]:
     r = await c.get(f"https://boards-api.greenhouse.io/v1/boards/{ats['board']}/jobs", params={"content": "true"})
     r.raise_for_status()
     return [
-        {"title": j.get("title"), "location": (j.get("location") or {}).get("name"), "url": j.get("absolute_url"),
-         "posted": j.get("updated_at"), "description": strip_html(j.get("content"))}
+        {
+            "title": j.get("title"),
+            "location": (j.get("location") or {}).get("name"),
+            "url": j.get("absolute_url"),
+            "posted": j.get("updated_at"),
+            "description": strip_html(j.get("content")),
+        }
         for j in r.json().get("jobs", [])
     ]
 
@@ -92,8 +132,13 @@ async def _lever(c: httpx.AsyncClient, ats: dict, query: str) -> list[dict]:
     r = await c.get(f"https://api.lever.co/v0/postings/{ats['board']}", params={"mode": "json"})
     r.raise_for_status()
     return [
-        {"title": j.get("text"), "location": (j.get("categories") or {}).get("location"), "url": j.get("hostedUrl"),
-         "team": (j.get("categories") or {}).get("team"), "description": j.get("descriptionPlain") or ""}
+        {
+            "title": j.get("text"),
+            "location": (j.get("categories") or {}).get("location"),
+            "url": j.get("hostedUrl"),
+            "team": (j.get("categories") or {}).get("team"),
+            "description": j.get("descriptionPlain") or "",
+        }
         for j in r.json()
     ]
 
@@ -107,13 +152,16 @@ async def _smartrecruiters(c: httpx.AsyncClient, ats: dict, query: str) -> list[
     out = []
     for j in r.json().get("content", []):
         loc = j.get("location") or {}
-        out.append({
-            "title": j.get("name"),
-            "location": ", ".join(x for x in (loc.get("city"), loc.get("country")) if x) + (" (remote)" if loc.get("remote") else ""),
-            "url": f"https://jobs.smartrecruiters.com/{ats['board']}/{j.get('id')}",
-            "posted": j.get("releasedDate"),
-            "description": (j.get("function") or {}).get("label") or "",
-        })
+        out.append(
+            {
+                "title": j.get("name"),
+                "location": ", ".join(x for x in (loc.get("city"), loc.get("country")) if x)
+                + (" (remote)" if loc.get("remote") else ""),
+                "url": f"https://jobs.smartrecruiters.com/{ats['board']}/{j.get('id')}",
+                "posted": j.get("releasedDate"),
+                "description": (j.get("function") or {}).get("label") or "",
+            }
+        )
     return out
 
 
@@ -123,10 +171,15 @@ async def _ashby(c: httpx.AsyncClient, ats: dict, query: str) -> list[dict]:
     out = []
     for j in r.json().get("jobs", []):
         locs = [j.get("location") or ""] + [x.get("location", "") for x in j.get("secondaryLocations") or []]
-        out.append({
-            "title": j.get("title"), "location": " / ".join(l for l in locs if l) + (" (remote)" if j.get("isRemote") else ""),
-            "url": j.get("jobUrl"), "posted": j.get("publishedAt"), "description": j.get("descriptionPlain") or "",
-        })
+        out.append(
+            {
+                "title": j.get("title"),
+                "location": " / ".join(loc for loc in locs if loc) + (" (remote)" if j.get("isRemote") else ""),
+                "url": j.get("jobUrl"),
+                "posted": j.get("publishedAt"),
+                "description": j.get("descriptionPlain") or "",
+            }
+        )
     return out
 
 
@@ -139,19 +192,26 @@ async def _workday(c: httpx.AsyncClient, ats: dict, query: str) -> list[dict]:
         r.raise_for_status()
         data = r.json()
         for j in data.get("jobPostings", []):
-            out.append({
-                "title": j.get("title"), "location": j.get("locationsText"),
-                "url": f"{base}/en-US/{ats['site']}{j.get('externalPath', '')}",
-                "posted": j.get("postedOn"), "description": "",
-            })
+            out.append(
+                {
+                    "title": j.get("title"),
+                    "location": j.get("locationsText"),
+                    "url": f"{base}/en-US/{ats['site']}{j.get('externalPath', '')}",
+                    "posted": j.get("postedOn"),
+                    "description": "",
+                }
+            )
         if offset + 20 >= data.get("total", 0):
             break
     return out
 
 
 FETCHERS = {
-    "greenhouse": _greenhouse, "lever": _lever, "smartrecruiters": _smartrecruiters,
-    "ashby": _ashby, "workday": _workday,
+    "greenhouse": _greenhouse,
+    "lever": _lever,
+    "smartrecruiters": _smartrecruiters,
+    "ashby": _ashby,
+    "workday": _workday,
 }
 
 
@@ -182,9 +242,7 @@ async def fetch_company_jobs(
     return {"company": company["name"], "total_open_roles": total, "matching": len(jobs), "results": jobs[:limit]}
 
 
-async def search_companies(
-    companies: list[dict], query: str, nl_only: bool = True, limit: int = 10
-) -> dict[str, Any]:
+async def search_companies(companies: list[dict], query: str, nl_only: bool = True, limit: int = 10) -> dict[str, Any]:
     with_api = [c for c in companies if c.get("ats")]
     web_only = [c for c in companies if not c.get("ats")]
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=UA, follow_redirects=True) as client:
@@ -211,6 +269,7 @@ async def search_companies(
 # Full posting text
 # ---------------------------------------------------------------------------
 
+
 async def fetch_posting_text(url: str) -> str:
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=UA, follow_redirects=True) as c:
         m = re.match(r"https://([\w-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([^/]+)(/.*)$", url)
@@ -229,8 +288,10 @@ async def fetch_posting_text(url: str) -> str:
             r.raise_for_status()
             j = r.json()
             secs = (j.get("jobAd") or {}).get("sections") or {}
-            body = "\n\n".join(strip_html((secs.get(k) or {}).get("text")) for k in
-                               ("companyDescription", "jobDescription", "qualifications", "additionalInformation"))
+            body = "\n\n".join(
+                strip_html((secs.get(k) or {}).get("text"))
+                for k in ("companyDescription", "jobDescription", "qualifications", "additionalInformation")
+            )
             return f"{j.get('name', '')}\nLocation: {(j.get('location') or {}).get('fullLocation', '')}\n\n{body}"
         r = await c.get(url, headers={"Accept": "text/html"})
         r.raise_for_status()

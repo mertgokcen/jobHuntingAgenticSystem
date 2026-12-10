@@ -2,6 +2,7 @@
 
 The template's fonts, margins, bullet numbering and tab stops are kept; its body is replaced.
 """
+
 from __future__ import annotations
 
 import copy
@@ -13,7 +14,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Pt, RGBColor
+from docx.shared import Pt
 from docx.text.paragraph import Paragraph
 
 FORMAT_RULES = """Document format (Markdown that is converted to Word using the base resume's styling):
@@ -55,8 +56,12 @@ class DocxRenderer:
             pPr = p._p.pPr
             runs = [r for r in p.runs if r.text.strip()]
             is_heading = (
-                runs and all(r.bold for r in runs) and runs[0].font.size and runs[0].font.size.pt >= 12.5
-                and p.alignment is None and len(p.text) < 40
+                runs
+                and all(r.bold for r in runs)
+                and runs[0].font.size
+                and runs[0].font.size.pt >= 12.5
+                and p.alignment is None
+                and len(p.text) < 40
             )
             if is_heading and i > 2:  # skip the name line
                 if self.heading_pPr is None and pPr is not None:
@@ -68,7 +73,13 @@ class DocxRenderer:
             has_num = pPr is not None and pPr.find(qn("w:numPr")) is not None
             if has_num and p.text.strip() and self.bullet_pPr is None:
                 self.bullet_pPr = copy.deepcopy(pPr)
-            elif "\t" in p.text and not has_num and pPr is not None and pPr.find(qn("w:tabs")) is not None and self.entry_pPr is None:
+            elif (
+                "\t" in p.text
+                and not has_num
+                and pPr is not None
+                and pPr.find(qn("w:tabs")) is not None
+                and self.entry_pPr is None
+            ):
                 self.entry_pPr = copy.deepcopy(pPr)
             if self.base_rPr is None:
                 for r in p.runs:
@@ -89,11 +100,13 @@ class DocxRenderer:
 
     def _rPr(self, bold=False, italic=False, size=None, link=False):
         rPr = copy.deepcopy(self.base_rPr) if self.base_rPr is not None else OxmlElement("w:rPr")
+
         def add(tag, val=None):
             el = OxmlElement(tag)
             if val is not None:
                 el.set(qn("w:val"), val)
             rPr.append(el)
+
         if bold:
             add("w:b")
         if italic:
@@ -179,7 +192,11 @@ class DocxRenderer:
             elif re.match(r"^[-*•]\s+", s):
                 p = self._para(self.bullet_pPr)
                 if self.bullet_pPr is None:
-                    p.style = self.doc.styles["List Bullet"] if "List Bullet" in [st.name for st in self.doc.styles] else p.style
+                    p.style = (
+                        self.doc.styles["List Bullet"]
+                        if "List Bullet" in [st.name for st in self.doc.styles]
+                        else p.style
+                    )
                 self._inline(p, re.sub(r"^[-*•]\s+", "", s))
                 self._spacer_pending = False
             else:

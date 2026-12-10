@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "ruff>=0.6"
+      - run: ruff check --output-format=github .
+      - run: ruff format --check .
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[api,dev]"
+      # Tests never call Claude or the job sites: the SDK client and HTTP are faked.
+      - run: pytest
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate compose file
+        run: docker compose config --quiet
+      - name: Build image
+        run: docker compose build api
+      - name: Smoke test the image
+        run: |
+          docker run --rm jobhunt:latest python -c "import jobhunt.api, jobhunt.worker, jobhunt.runner; print('imports ok')"
+          # The Agent SDK runs a bundled Claude Code binary; make sure it works on this base image.
+          docker run --rm jobhunt:latest python -c "
+          import claude_agent_sdk, pathlib, subprocess
+          cli = pathlib.Path(claude_agent_sdk.__file__).parent / '_bundled' / 'claude'
+          print(subprocess.run([str(cli), '--version'], capture_output=True, text=True, check=True).stdout.strip())
+          "

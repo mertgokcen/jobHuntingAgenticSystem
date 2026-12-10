@@ -5,10 +5,11 @@ in Excel (status, applied date, notes, ...) or rows you add for applications mad
 back automatically the next time the app loads jobs. Rows are never deleted from the tracker; set the
 status to "archived" instead.
 """
+
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from typing import Any
 
 from openpyxl import Workbook, load_workbook
@@ -38,8 +39,12 @@ COLUMNS = [
     ("Notes", "notes", 45, True),
 ]
 STATUS_COLORS = {
-    "shortlisted": "FFF2CC", "applied": "DDEBF7", "interviewing": "E2D9F3",
-    "offer": "C6EFCE", "rejected": "F4CCCC", "archived": "EDEDED",
+    "shortlisted": "FFF2CC",
+    "applied": "DDEBF7",
+    "interviewing": "E2D9F3",
+    "offer": "C6EFCE",
+    "rejected": "F4CCCC",
+    "archived": "EDEDED",
 }
 
 
@@ -111,7 +116,7 @@ def export(jobs: list[dict[str, Any]]) -> None:
         cell.font = Font(bold=True)
     for s in STATUSES:
         summary.append([s, f'=COUNTIF(Applications!{status_col}:{status_col},"{s}")'])
-    summary.append(["total", f"=COUNTA(Applications!A:A)-1"])
+    summary.append(["total", "=COUNTA(Applications!A:A)-1"])
     summary.column_dimensions["A"].width = 16
 
     TRACKER_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -130,7 +135,7 @@ def import_edits(jobs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool
     changed = False
 
     for values in rows:
-        get = lambda h: values[col_of[h]] if h in col_of and col_of[h] < len(values) else None  # noqa: E731
+        get = lambda h, values=values: values[col_of[h]] if h in col_of and col_of[h] < len(values) else None  # noqa: E731
         if not any(values):
             continue
         job_id = str(get("Job ID") or "").strip()
@@ -163,7 +168,7 @@ def import_edits(jobs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool
                 id=uuid.uuid4().hex[:8],
                 title=new.get("job_function", ""),
                 source="manual (Excel)",
-                saved_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                saved_at=datetime.now(UTC).isoformat(timespec="seconds"),
             )
             new.setdefault("status", "applied" if new.get("applied_date") else "found")
             jobs.append(new)

@@ -1,0 +1,71 @@
+# docker compose up --build              API on http://localhost:8000 (JOBHUNT_API_PORT), worker, Redis
+# docker compose run --rm cli            the interactive coach, in the same container world as the worker
+# docker compose --profile monitoring up flower   task dashboard on http://127.0.0.1:5555
+
+x-app: &app
+  build: .
+  image: jobhunt:latest
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    REDIS_URL: redis://redis:6379/0
+  volumes:
+    - ./data:/app/data
+    - ./output:/app/output
+    - ./logs:/app/logs
+  depends_on:
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]  # keep queued tasks and results across restarts
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    <<: *app
+    ports:
+      # localhost only: this serves your resume and personal data. Not 5000 on the host: macOS AirPlay uses it.
+      - "127.0.0.1:${JOBHUNT_API_PORT:-8000}:5000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  worker:
+    <<: *app
+    command: ["celery", "-A", "jobhunt.worker", "worker", "--loglevel=info", "--concurrency=2"]
+
+  cli:
+    <<: *app
+    profiles: ["cli"]
+    command: ["python", "-m", "jobhunt"]
+    stdin_open: true
+    tty: true
+    restart: "no"
+
+  flower:
+    image: mher/flower:2.0
+    profiles: ["monitoring"]
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+    ports:
+      - "127.0.0.1:5555:5555"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  redis-data:
