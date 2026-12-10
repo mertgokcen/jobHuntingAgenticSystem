@@ -63,6 +63,16 @@ SECURITY_HEADERS = {
 }
 
 audit = logging.getLogger("jobhunt.audit")
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _log_safe(value: object, limit: int = 200) -> str:
+    """Make a client-controlled value safe for one log line: no line breaks or control characters, capped length.
+
+    Without this, a path like /jobs%0a2026-01-01 jobhunt.audit user=admin ... would forge an audit entry.
+    """
+    text = str(value).replace("\r", "\\r").replace("\n", "\\n")
+    return _CONTROL_CHARS.sub("?", text)[:limit]
 
 
 def _settings() -> dict[str, Any]:
@@ -127,13 +137,15 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             if not user and not email:
                 abort(401, "not signed in")
             if not {user.lower(), email.lower()} & allowed_users:
-                audit.warning("denied user=%s email=%s path=%s", user, email, request.path)
+                audit.warning(
+                    "denied user=%s email=%s path=%s", _log_safe(user), _log_safe(email), _log_safe(request.path)
+                )
                 abort(403, "this account is not allowed")
             g.user = user or email
         elif mode == "api_key":
             given = request.headers.get("X-API-Key", "")
             if not hmac.compare_digest(given.encode(), app.config["API_KEY"].encode()):
-                audit.warning("denied bad-api-key ip=%s path=%s", request.remote_addr, request.path)
+                audit.warning("denied bad-api-key ip=%s path=%s", request.remote_addr, _log_safe(request.path))
                 abort(401, "missing or wrong X-API-Key")
             g.user = "api-key"
         else:
@@ -157,7 +169,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             response.headers.setdefault(name, value)
         if request.method not in ("GET", "HEAD", "OPTIONS") and request.endpoint != "health":
             audit.info(
-                "user=%s %s %s -> %s", getattr(g, "user", None), request.method, request.path, response.status_code
+                "user=%s %s %s -> %s",
+                _log_safe(getattr(g, "user", None)),
+                request.method,
+                _log_safe(request.path),
+                response.status_code,
             )
         return response
 

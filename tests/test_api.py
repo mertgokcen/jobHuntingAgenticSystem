@@ -248,3 +248,19 @@ def test_internal_errors_hide_details(monkeypatch):
     r = client.get("/jobs")
     assert r.status_code == 500
     assert "secret internal detail" not in r.get_data(as_text=True)
+
+
+def test_audit_log_cannot_be_forged_with_line_breaks(proxy_client, caplog):
+    forged = "/jobs%0a2026-01-01 jobhunt.audit user=admin PATCH /jobs/x -> 200"
+    with caplog.at_level("INFO", logger="jobhunt.audit"):
+        proxy_client.get(forged, headers={"X-Forwarded-User": "mallory"})
+    denied = [r.getMessage() for r in caplog.records if r.getMessage().startswith("denied")]
+    assert denied and all("\n" not in m and "\r" not in m for m in denied)
+    assert "\\n" in denied[0]  # the break is shown escaped, not executed
+
+
+def test_log_safe_strips_control_characters_and_caps_length():
+    from jobhunt.api import _log_safe
+
+    assert _log_safe("a\r\nb\x00c\x1bd") == "a\\r\\nb?c?d"
+    assert len(_log_safe("x" * 500)) == 200
