@@ -38,6 +38,9 @@ jobhunt = "jobhunt.cli:main"
 [tool.setuptools]
 packages = ["jobhunt"]
 
+[tool.setuptools.package-data]
+jobhunt = ["templates/*.html", "static/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"

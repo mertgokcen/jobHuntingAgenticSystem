@@ -70,5 +70,38 @@ def make_job():
     return _make
 
 
+@pytest.fixture
+def eager_celery(monkeypatch):
+    """Run tasks inline with an in-memory result store, and fake the agent work."""
+    from jobhunt import runner, worker
+
+    worker.celery_app.conf.update(
+        task_always_eager=True,
+        task_eager_propagates=False,
+        task_store_eager_result=True,
+        result_backend="cache+memory://",
+        broker_url="memory://",
+    )
+    worker.celery_app.__dict__.pop("backend", None)  # drop the cached Redis backend
+    worker.celery_app._local.__dict__.pop("backend", None)
+    calls = []
+
+    async def fake_search(query, location=None, notes=None, log_label=None):
+        calls.append(("search", query, location))
+        return {"runs": [], "cost_usd": 0.1, "is_error": False}
+
+    async def fake_prepare(job_id, log_label=None):
+        calls.append(("tailor", job_id))
+        return {"runs": [], "cost_usd": 0.2, "is_error": False}
+
+    async def failing_research(company, job_id=None, log_label=None):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(runner, "search_jobs", fake_search)
+    monkeypatch.setattr(runner, "prepare_application", fake_prepare)
+    monkeypatch.setattr(runner, "research_company", failing_research)
+    return calls
+
+
 def pytest_sessionfinish(session, exitstatus):
     shutil.rmtree(_TMP, ignore_errors=True)

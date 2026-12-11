@@ -25,7 +25,7 @@ The main attacker isn't someone with a shell on your machine. It's **untrusted t
 - **GitHub sign-in through [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/)** in Docker Compose. Only usernames in `JOBHUNT_ALLOWED_GITHUB_USERS` get in. The proxy asks GitHub only for the read-only `user:email` and `read:org` scopes (oauth2-proxy needs `read:org` to finish the login); it gets no repository access. The API checks the same allowlist again, against the identity the proxy passes on.
 - **Network isolation.** The API and Redis sit on an internal Docker network, with no published port and no route to the internet. The proxy is the only way in, so nobody can send the API forged identity headers.
 - **Session cookie:** `Secure`, `HttpOnly`, `SameSite=Lax`, expires after 12 hours.
-- **CSRF:** requests that change data must be `application/json`. A form on another site can't send that without a CORS preflight, and the API sends no CORS headers.
+- **CSRF:** JSON API requests that change data must be `application/json`. A form on another site can't send that without a CORS preflight, and the API sends no CORS headers. The web interface's forms are checked with the browser's `Sec-Fetch-Site` header (or `Origin` in older browsers) and refused unless they come from this site; requests with neither header are refused too. The `SameSite=Lax` login cookie is a second layer: browsers don't send it with cross-site form posts.
 - **Without Docker:** an API key mode with constant-time comparison. A no-auth mode exists only when set explicitly, and logs a warning.
 
 ### Secrets management
@@ -54,7 +54,8 @@ The main attacker isn't someone with a shell on your machine. It's **untrusted t
 ### API hardening (OWASP Top 10)
 
 - **Injection (A03):** strict input validation. Job and task ids must match exact formats, fields have type and length caps, and status values are allowlisted. Document downloads only serve files inside the tailored-documents folder.
-- **Misconfiguration (A05):** a 64 KB body limit, and security headers on every response (`Content-Security-Policy: default-src 'none'`, `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, `no-store`). Errors are JSON with no stack traces.
+- **Misconfiguration (A05):** a 64 KB body limit, and security headers on every response (`Content-Security-Policy: default-src 'none'`, `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, `no-store`). The web pages relax the policy only for their own stylesheet and forms (`style-src 'self'; form-action 'self'`) and allow no scripts. Errors have no stack traces.
+- **Cross-site scripting (A03):** job postings and agent output are untrusted, and the templates escape all of it. Links from job data are clickable only if they are `http(s)`, so a `javascript:` URL in a posting stays plain text.
 - **Logging (A09):** every change records who made it (user, method, path, status), as does every denied sign-in or key.
 - **Rate limiting:** shared across API workers through Redis.
 - **Data integrity (A08):** Celery accepts JSON only, never pickle.

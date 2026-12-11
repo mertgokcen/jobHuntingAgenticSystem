@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block head %}{% if not finished %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block title %}Task{% endblock %}
+{% block content %}
+<p class="back"><a href="{{ url_for('ui.tasks') }}">← All tasks</a></p>
+<div class="heading">
+  <div>
+    <h1>{{ task_labels.get(info.kind, "Agent task") }}</h1>
+    {% if info.detail %}<p class="sub">{{ info.detail }}</p>{% endif %}
+  </div>
+  <span class="state state-{{ task.state|lower }}">{{ task.state|lower }}</span>
+</div>
+
+{% if not finished %}
+<p class="notice">
+  {% if task.state == "PENDING" %}Waiting for the worker to pick this up.{% else %}The agent is working. This usually takes a few minutes.{% endif %}
+  This page refreshes every 5 seconds.
+</p>
+{% elif task.state == "FAILURE" %}
+<p class="notice error">The task failed: {{ task.error }}</p>
+{% elif task.state == "SUCCESS" %}
+  {% set r = task.result %}
+  {% if r.is_error %}<p class="notice error">The agent finished with an error. Details below.</p>{% else %}<p class="notice ok">Done.</p>{% endif %}
+  <p class="muted">Estimated cost at API prices: ${{ "%.2f"|format(r.cost_usd or 0) }}. With a Claude plan this counts toward your usage limits instead.</p>
+  {% if info.kind == "search" %}<p><a class="button" href="{{ url_for('ui.jobs', status='found') }}">See the jobs it found</a></p>{% endif %}
+  {% if info.job_id %}<p><a class="button" href="{{ url_for('ui.job', job_id=info.job_id) }}">Back to the job</a></p>{% endif %}
+  {% for run in r.runs %}
+  <section class="card">
+    <h2>{{ run.agent }}{% if run.is_error %} <span class="state state-failure">error</span>{% endif %}</h2>
+    <p class="muted small">{{ run.num_turns }} turns · {{ "%.0f"|format(run.duration_s or 0) }} s</p>
+    <div class="prose">{{ run.text }}</div>
+  </section>
+  {% endfor %}
+{% endif %}
+<p class="muted small">Task id <code>{{ task.task_id }}</code></p>
+{% endblock %}

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Follow-ups{% endblock %}
+{% block content %}
+<h1>Follow-ups</h1>
+<p class="muted">Questions the agents couldn't answer themselves and problems they ran into. Answer or close them with the CLI (<code>jobhunt</code>) or by asking the coach.</p>
+
+<section class="card">
+  <h2>Open questions <span class="count">{{ questions|length }}</span></h2>
+  {% if questions %}
+  <table>
+    <thead><tr><th>Id</th><th>Question</th><th>Job</th><th>Assumed meanwhile</th><th>Asked</th></tr></thead>
+    <tbody>
+      {% for q in questions %}
+      <tr>
+        <td>{{ q.id }}</td>
+        <td>{{ q.question }}{% if q.context %}<div class="muted small">{{ q.context }}</div>{% endif %}</td>
+        <td>{% if q.job_id %}<a href="{{ url_for('ui.job', job_id=q.job_id) }}">{{ q.company or q.job_id }}</a>{% endif %}</td>
+        <td>{{ q.assumption or "" }}</td>
+        <td>{{ q.created|day }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">None.</p>{% endif %}
+</section>
+
+<section class="card">
+  <h2>Issues to check <span class="count">{{ issues|length }}</span></h2>
+  {% if issues %}
+  <table>
+    <thead><tr><th>Id</th><th>Problem</th><th>Where</th><th>What to check</th><th>Seen</th></tr></thead>
+    <tbody>
+      {% for i in issues %}
+      <tr>
+        <td>{{ i.id }}</td>
+        <td>{{ i.description }}<div class="muted small">{{ i.kind|replace("_", " ") }}</div></td>
+        <td>
+          {% set href = i.url|safe_href %}
+          {% if href %}<a href="{{ href }}" target="_blank" rel="noopener noreferrer">{{ i.company or "link" }}</a>{% else %}{{ i.company or "" }}{% endif %}
+        </td>
+        <td>{{ i.manual_check or "" }}</td>
+        <td>{{ i.occurrences or 1 }}× · {{ i.last_seen|day }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">None.</p>{% endif %}
+</section>
+{% endblock %}
