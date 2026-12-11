@@ -42,7 +42,9 @@ services:
       OAUTH2_PROXY_COOKIE_SECRET_FILE: /run/secrets/oauth2_proxy_cookie_secret
       OAUTH2_PROXY_GITHUB_USERS: ${JOBHUNT_ALLOWED_GITHUB_USERS:-}
       OAUTH2_PROXY_EMAIL_DOMAINS: "*"   # the GitHub username allowlist above is the gate
-      OAUTH2_PROXY_SCOPE: user:email    # least privilege: no org/repo access needed
+      # read:org is required: after login oauth2-proxy lists your orgs, and GitHub answers 403 without it.
+      # Both scopes are read-only; no repo access.
+      OAUTH2_PROXY_SCOPE: "user:email read:org"
       OAUTH2_PROXY_UPSTREAMS: http://api:5000/
       OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
       OAUTH2_PROXY_REDIRECT_URL: http://localhost:${JOBHUNT_API_PORT:-8000}/oauth2/callback

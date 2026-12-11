@@ -22,7 +22,7 @@ The main attacker isn't someone with a shell on your machine. It's **untrusted t
 ### Authentication and access control
 
 - **Fails closed.** The API refuses to start unless an authentication mode is set (`JOBHUNT_AUTH`). CI checks that the image won't start without one.
-- **GitHub sign-in through [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/)** in Docker Compose. Only usernames in `JOBHUNT_ALLOWED_GITHUB_USERS` get in. The proxy asks GitHub for the `user:email` scope only. The API checks the same allowlist again, against the identity the proxy passes on.
+- **GitHub sign-in through [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/)** in Docker Compose. Only usernames in `JOBHUNT_ALLOWED_GITHUB_USERS` get in. The proxy asks GitHub only for the read-only `user:email` and `read:org` scopes (oauth2-proxy needs `read:org` to finish the login); it gets no repository access. The API checks the same allowlist again, against the identity the proxy passes on.
 - **Network isolation.** The API and Redis sit on an internal Docker network, with no published port and no route to the internet. The proxy is the only way in, so nobody can send the API forged identity headers.
 - **Session cookie:** `Secure`, `HttpOnly`, `SameSite=Lax`, expires after 12 hours.
 - **CSRF:** requests that change data must be `application/json`. A form on another site can't send that without a CORS preflight, and the API sends no CORS headers.
