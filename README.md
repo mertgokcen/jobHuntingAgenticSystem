@@ -100,18 +100,25 @@ GET   /jobs/<id>/documents/resume|letter       GET  /tasks/<task_id>
 - Each task runs one specialist directly ([jobhunt/runner.py](jobhunt/runner.py)) with its own log in `logs/`. `tailor` runs the resume and letter writers in parallel and marks the job `shortlisted`.
 - Tasks are never retried automatically, because a failed run has already cost money. Each run is capped by `JOBHUNT_TASK_BUDGET_USD` (default $5), `JOBHUNT_TASK_MAX_TURNS` and `JOBHUNT_TASK_TIME_LIMIT`.
 - Mock interviews stay in the CLI because they need you answering turn by turn.
-- The API serves your personal data. It binds to localhost. Set `JOBHUNT_API_KEY` to require an `X-API-Key` header.
+- The API serves your personal data, so it is secure by default: it refuses to start without an authentication mode, and in Docker it sits behind a GitHub login. See [SECURITY.md](SECURITY.md) for the threat model and every control.
 
 ### With Docker Compose
 
+One-time setup:
+
+1. Create a GitHub OAuth app at <https://github.com/settings/developers> with the callback URL `http://localhost:8000/oauth2/callback`.
+2. `./scripts/init-secrets.sh` creates `secrets/` (gitignored, readable only by you). It generates the cookie secret and the Redis password. Put the OAuth app's client secret in `secrets/github_oauth_client_secret`, and a Claude credential in `secrets/anthropic_api_key` or `secrets/claude_code_oauth_token` (from `claude setup-token`).
+3. `cp .env.example .env` and set `GITHUB_OAUTH_CLIENT_ID` and `JOBHUNT_ALLOWED_GITHUB_USERS` (your GitHub username).
+
 ```bash
-cp .env.example .env        # set ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`
-docker compose up --build   # API on http://localhost:8000, worker, Redis
+docker compose up --build   # open http://localhost:8000 and sign in with GitHub
 docker compose run --rm cli # the interactive coach
 docker compose --profile monitoring up flower   # task dashboard on http://127.0.0.1:5555
-
-curl -X POST localhost:8000/tasks/search -H 'content-type: application/json' -d '{"query":"data engineer","location":"Utrecht"}'
 ```
+
+Requests go browser → oauth2-proxy (GitHub login and username allowlist) → API. The API and Redis sit on an internal network with no published port and no internet access. Containers run read-only, as a non-root user, with no Linux capabilities. Secrets are mounted as files under `/run/secrets/` and never appear in environment variables.
+
+To call the API from a script, sign in once in the browser, then reuse the `_oauth2_proxy` cookie, for example `curl -b "_oauth2_proxy=<value>" localhost:8000/jobs`. Mutations must send `Content-Type: application/json`, and starting tasks is limited to 20 per hour by default (`JOBHUNT_TASK_RATE_LIMIT`).
 
 `./data`, `./output` and `./logs` are mounted into the containers, so the CLI and the API see the same files. All writes go through a file lock ([jobhunt/locking.py](jobhunt/locking.py)), but that lock doesn't reach across the Docker Desktop VM. While the worker is running, use `docker compose run --rm cli` instead of the CLI on your Mac.
 
@@ -123,18 +130,28 @@ Documents written in the container record paths like `/app/data/...`. The API re
 pip install -e ".[api]"
 redis-server &
 celery -A jobhunt.worker worker --loglevel=info --concurrency=2 &
-flask --app jobhunt.api run --port 8000   # 5000 is taken by AirPlay on macOS
+JOBHUNT_AUTH=none flask --app jobhunt.api run --port 8000   # local only; 5000 is taken by AirPlay on macOS
 ```
+
+Use `JOBHUNT_AUTH=none` only on your own machine. Otherwise set an API key (`JOBHUNT_API_KEY`, or a file via `JOBHUNT_API_KEY_FILE`) and send it as `X-API-Key`.
 
 ## Development
 
 ```bash
 pip install -e ".[api,dev]"
-pytest                          # never calls Claude or the job sites: the SDK client and HTTP are faked
-ruff check . && ruff format .
+pytest                          # never calls Claude or the job sites: the SDK client, HTTP and DNS are faked
+ruff check . && ruff format .   # includes the bandit security rules
+pip-audit --skip-editable       # known vulnerabilities in dependencies
 ```
 
-Tests use a temporary data folder (`JOBHUNT_DATA_DIR`, also `JOBHUNT_OUTPUT_DIR` and `JOBHUNT_LOG_DIR`), so your real data is never touched. GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the linter, the tests on Python 3.11–3.13, and a Docker build with a smoke test of the image.
+Tests use a temporary data folder (`JOBHUNT_DATA_DIR`, also `JOBHUNT_OUTPUT_DIR` and `JOBHUNT_LOG_DIR`), so your real data is never touched. GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs:
+- Ruff
+- The tests on Python 3.11–3.13
+- pip-audit
+- A gitleaks scan of the whole git history
+- A Docker build with smoke tests and a Trivy image scan
+
+CodeQL ([codeql.yml](.github/workflows/codeql.yml)) runs static security analysis, and Dependabot opens weekly update PRs for packages, Actions and base images.
 
 ## Applications & tracker
 

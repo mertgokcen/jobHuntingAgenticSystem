@@ -20,8 +20,9 @@ from celery import Celery, Task
 
 from . import runner
 from .config import ensure_dirs
+from .security import redis_url
 
-REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
+REDIS_URL = redis_url()  # includes the password from the redis_password secret, if set
 TIME_LIMIT = int(os.environ.get("JOBHUNT_TASK_TIME_LIMIT", "1800"))  # seconds
 
 celery_app = Celery("jobhunt", broker=REDIS_URL, backend=REDIS_URL)

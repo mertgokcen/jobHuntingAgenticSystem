@@ -1,5 +1,6 @@
 # One image for the API, the Celery worker and the CLI; docker-compose.yml picks the command.
-FROM python:3.12-slim
+# Base image pinned by digest (Dependabot keeps it current) so builds are reproducible and can't be swapped.
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -12,9 +13,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# Security updates for the OS packages the base image ships with (Trivy fails the build on fixable HIGH/CRITICAL).
+RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
+ && rm -rf /var/lib/apt/lists/*
+
 # Dependencies first, read from pyproject.toml, so code changes don't reinstall everything.
 COPY pyproject.toml .
-RUN python -c "import tomllib; p = tomllib.load(open('pyproject.toml', 'rb'))['project']; \
+RUN pip install --upgrade pip setuptools \
+ && python -c "import tomllib; p = tomllib.load(open('pyproject.toml', 'rb'))['project']; \
 print('\n'.join(p['dependencies'] + p['optional-dependencies']['api']))" > /tmp/requirements.txt \
  && pip install -r /tmp/requirements.txt \
  && rm /tmp/requirements.txt

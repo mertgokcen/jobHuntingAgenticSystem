@@ -1,15 +1,28 @@
-# docker compose up --build              API on http://localhost:8000 (JOBHUNT_API_PORT), worker, Redis
-# docker compose run --rm cli            the interactive coach, in the same container world as the worker
+# ./scripts/init-secrets.sh                then fill in the files it lists (see SECURITY.md)
+# docker compose up --build                http://localhost:8000: GitHub sign-in via oauth2-proxy, then the API
+# docker compose run --rm cli              the interactive coach, in the same container world as the worker
 # docker compose --profile monitoring up flower   task dashboard on http://127.0.0.1:5555
+#
+# Request path: browser -> oauth2-proxy (GitHub login, allowlist) -> api. The api and Redis sit on an internal
+# network with no published ports and no internet access, so nothing can reach them except through the proxy.
+
+x-hardening: &hardening
+  read_only: true                       # immutable container filesystem
+  tmpfs:
+    - /tmp
+    - /home/app:uid=1000,gid=1000,mode=0700   # Claude Code keeps its session state here (owned by the app user)
+  cap_drop: [ALL]                       # no Linux capabilities needed
+  security_opt: ["no-new-privileges:true"]
 
 x-app: &app
+  <<: *hardening
   build: .
   image: jobhunt:latest
   env_file:
     - path: .env
       required: false
   environment:
-    REDIS_URL: redis://redis:6379/0
+    REDIS_URL: redis://redis:6379/0     # password comes from the redis_password secret
   volumes:
     - ./data:/app/data
     - ./output:/app/output
@@ -20,23 +33,46 @@ x-app: &app
   restart: unless-stopped
 
 services:
-  redis:
-    image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes"]  # keep queued tasks and results across restarts
-    volumes:
-      - redis-data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+  oauth2-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
+    environment:
+      OAUTH2_PROXY_PROVIDER: github
+      OAUTH2_PROXY_CLIENT_ID: ${GITHUB_OAUTH_CLIENT_ID:-}  # empty: oauth2-proxy refuses to start
+      OAUTH2_PROXY_CLIENT_SECRET_FILE: /run/secrets/github_oauth_client_secret
+      OAUTH2_PROXY_COOKIE_SECRET_FILE: /run/secrets/oauth2_proxy_cookie_secret
+      OAUTH2_PROXY_GITHUB_USERS: ${JOBHUNT_ALLOWED_GITHUB_USERS:-}
+      OAUTH2_PROXY_EMAIL_DOMAINS: "*"   # the GitHub username allowlist above is the gate
+      # read:org is required: after login oauth2-proxy lists your orgs, and GitHub answers 403 without it.
+      # Both scopes are read-only; no repo access.
+      OAUTH2_PROXY_SCOPE: "user:email read:org"
+      OAUTH2_PROXY_UPSTREAMS: http://api:5000/
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_REDIRECT_URL: http://localhost:${JOBHUNT_API_PORT:-8000}/oauth2/callback
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+      OAUTH2_PROXY_COOKIE_SECURE: ${JOBHUNT_COOKIE_SECURE:-true}  # browsers allow Secure cookies on http://localhost
+      OAUTH2_PROXY_COOKIE_SAMESITE: lax
+      OAUTH2_PROXY_COOKIE_EXPIRE: 12h
+      OAUTH2_PROXY_PASS_USER_HEADERS: "true"
+      OAUTH2_PROXY_REVERSE_PROXY: "false"  # nothing sits in front of it: ignore client-sent X-Forwarded-* headers
+    secrets: [github_oauth_client_secret, oauth2_proxy_cookie_secret]
+    ports:
+      # localhost only. Not 5000 on the host: macOS AirPlay uses it.
+      - "127.0.0.1:${JOBHUNT_API_PORT:-8000}:4180"
+    networks: [backend, egress]         # egress: talks to github.com for the login
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on: [api]
     restart: unless-stopped
 
   api:
     <<: *app
-    ports:
-      # localhost only: this serves your resume and personal data. Not 5000 on the host: macOS AirPlay uses it.
-      - "127.0.0.1:${JOBHUNT_API_PORT:-8000}:5000"
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      JOBHUNT_AUTH: proxy
+      JOBHUNT_ALLOWED_USERS: ${JOBHUNT_ALLOWED_GITHUB_USERS:-}
+    secrets: [redis_password]
+    networks: [backend]                 # no internet, no published port: only oauth2-proxy can reach it
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
       interval: 15s
@@ -46,26 +82,69 @@ services:
   worker:
     <<: *app
     command: ["celery", "-A", "jobhunt.worker", "worker", "--loglevel=info", "--concurrency=2"]
+    secrets: [redis_password, anthropic_api_key, claude_code_oauth_token]
+    networks: [backend, egress]         # egress: Claude API and job sites
 
   cli:
     <<: *app
     profiles: ["cli"]
     command: ["python", "-m", "jobhunt"]
+    secrets: [anthropic_api_key, claude_code_oauth_token]
+    networks: [egress]
+    depends_on: []
     stdin_open: true
     tty: true
     restart: "no"
 
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    # Password from the secret file; --appendonly keeps queued tasks and results across restarts.
+    command: ["sh", "-c", 'exec redis-server --appendonly yes --requirepass "$$(cat /run/secrets/redis_password)"']
+    secrets: [redis_password]
+    volumes:
+      - redis-data:/data
+    networks: [backend]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$(cat /run/secrets/redis_password)" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   flower:
     image: mher/flower:2.0
     profiles: ["monitoring"]
-    environment:
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/0
+    # Flower has no login of its own and shows task inputs and results: localhost only, and off by default.
+    entrypoint:
+      - sh
+      - -c
+      - 'export CELERY_BROKER_URL="redis://:$$(cat /run/secrets/redis_password)@redis:6379/0" CELERY_RESULT_BACKEND="redis://:$$(cat /run/secrets/redis_password)@redis:6379/0"; exec celery flower'
+    secrets: [redis_password]
     ports:
       - "127.0.0.1:5555:5555"
+    networks: [backend, egress]
     depends_on:
       redis:
         condition: service_healthy
+
+networks:
+  backend:
+    internal: true                      # no route to the internet or the host
+  egress: {}
+
+secrets:
+  github_oauth_client_secret:
+    file: ./secrets/github_oauth_client_secret
+  oauth2_proxy_cookie_secret:
+    file: ./secrets/oauth2_proxy_cookie_secret
+  redis_password:
+    file: ./secrets/redis_password
+  anthropic_api_key:
+    file: ./secrets/anthropic_api_key
+  claude_code_oauth_token:
+    file: ./secrets/claude_code_oauth_token
 
 volumes:
   redis-data:

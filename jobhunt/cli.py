@@ -175,7 +175,7 @@ def open_tracker() -> None:
     path = storage.rebuild_tracker()
     console.print(f"[green]Tracker updated:[/green] {path}")
     if sys.platform == "darwin":
-        subprocess.run(["open", str(path)], check=False)
+        subprocess.run(["/usr/bin/open", str(path)], check=False)  # noqa: S603 - fixed binary, our own file path
 
 
 async def log_job_decision(cmd: str, args: list[str]) -> None:
