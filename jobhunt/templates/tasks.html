@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Tasks{% endblock %}
+{% block content %}
+<h1>Tasks</h1>
+{% if tasks %}
+<table>
+  <thead><tr><th>Started</th><th>Task</th><th>Details</th><th>State</th></tr></thead>
+  <tbody>
+    {% for t in tasks %}
+    <tr>
+      <td>{{ t.started[:16]|replace("T", " ") }}</td>
+      <td><a href="{{ url_for('ui.task', task_id=t.id) }}">{{ task_labels.get(t.kind, t.kind) }}</a></td>
+      <td>{{ t.detail }}</td>
+      <td><span class="state state-{{ t.state|lower }}">{{ t.state|lower }}</span></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p class="muted small">Tasks started from these pages. Tasks started through the JSON API or the CLI aren't listed.</p>
+{% else %}
+<p class="empty">No tasks yet. <a href="{{ url_for('ui.run') }}">Run an agent</a>.</p>
+{% endif %}
+{% endblock %}

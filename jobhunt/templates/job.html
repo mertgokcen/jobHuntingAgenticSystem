@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}{{ job.company }}: {{ job.job_function or job.title }}{% endblock %}
+{% block content %}
+<p class="back"><a href="{{ url_for('ui.jobs') }}">← All jobs</a></p>
+<div class="heading">
+  <div>
+    <h1>{{ job.job_function or job.title or "Untitled" }}</h1>
+    <p class="sub">{{ job.company or "Unknown company" }}{% if job.location %} · {{ job.location }}{% endif %}</p>
+  </div>
+  <span class="status status-{{ job.status }}">{{ job.status }}</span>
+</div>
+
+{% if request.args.get("saved") %}<p class="notice ok">Saved.</p>{% endif %}
+
+<div class="columns">
+  <section class="card">
+    <h2>Details</h2>
+    <dl>
+      {% if job.title and job.title != job.job_function %}<dt>Posting title</dt><dd>{{ job.title }}</dd>{% endif %}
+      {% if job.fit_score is not none %}<dt>Fit score</dt><dd>{{ job.fit_score }}</dd>{% endif %}
+      {% if job.fit_notes %}<dt>Fit notes</dt><dd>{{ job.fit_notes }}</dd>{% endif %}
+      {% if job.salary %}<dt>Salary</dt><dd>{{ job.salary }}</dd>{% endif %}
+      {% if job.source %}<dt>Source</dt><dd>{{ job.source }}</dd>{% endif %}
+      {% if job.url %}<dt>Posting</dt><dd>
+        {% set href = job.url|safe_href %}
+        {% if href %}<a href="{{ href }}" target="_blank" rel="noopener noreferrer">{{ job.url }}</a>{% else %}{{ job.url }}{% endif %}
+      </dd>{% endif %}
+      <dt>Saved</dt><dd>{{ job.saved_at|day }}</dd>
+      {% if job.applied_date %}<dt>Applied</dt><dd>{{ job.applied_date }}</dd>{% endif %}
+      {% if job.decision_reason %}<dt>Last reason</dt><dd>{{ job.decision_reason }}</dd>{% endif %}
+      <dt>Job id</dt><dd><code>{{ job.id }}</code></dd>
+    </dl>
+  </section>
+
+  <section class="card">
+    <h2>Application documents</h2>
+    {% if docs.resume or docs.letter %}
+    <ul class="plain">
+      {% if docs.resume %}<li><a href="{{ url_for('download_document', job_id=job.id, kind='resume') }}">Download tailored resume</a></li>{% endif %}
+      {% if docs.letter %}<li><a href="{{ url_for('download_document', job_id=job.id, kind='letter') }}">Download motivation letter</a></li>{% endif %}
+    </ul>
+    {% else %}
+    <p class="muted">None yet.</p>
+    {% endif %}
+
+    <h2>Agents</h2>
+    <form method="post" action="{{ url_for('ui.start_task', kind='tailor') }}">
+      <input type="hidden" name="job_id" value="{{ job.id }}">
+      <button type="submit">{{ "Redo" if docs.resume or docs.letter else "Write" }} tailored resume and letter</button>
+    </form>
+    {% if job.company %}
+    <form method="post" action="{{ url_for('ui.start_task', kind='research') }}">
+      <input type="hidden" name="job_id" value="{{ job.id }}">
+      <input type="hidden" name="company" value="{{ job.company }}">
+      <button type="submit" class="secondary">Research {{ job.company }}</button>
+    </form>
+    {% endif %}
+    <p class="muted small">Agent runs use your Claude plan or API credits and take a few minutes.</p>
+  </section>
+</div>
+
+<section class="card">
+  <h2>Update</h2>
+  <form method="post" action="{{ url_for('ui.save_job', job_id=job.id) }}" class="stack">
+    <div class="row">
+      <label>Status
+        <select name="status">
+          {% for s in statuses %}<option value="{{ s }}" {% if s == job.status %}selected{% endif %}>{{ s|capitalize }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Applied on
+        <input type="date" name="applied_date" value="{{ job.applied_date or '' }}">
+      </label>
+    </div>
+    <label><span>Reason <span class="muted">(optional; why you applied, skipped or got rejected. The agents learn from this.)</span></span>
+      <textarea name="reason" rows="2" maxlength="{{ max_len.reason }}"></textarea>
+    </label>
+    <label>Notes
+      <textarea name="notes" rows="4" maxlength="{{ max_len.notes }}">{{ job.notes or "" }}</textarea>
+    </label>
+    <div><button type="submit">Save</button></div>
+  </form>
+</section>
+
+{% if job.description %}
+<section class="card">
+  <details>
+    <summary>Job description</summary>
+    <div class="prose">{{ job.description }}</div>
+  </details>
+</section>
+{% endif %}
+{% endblock %}

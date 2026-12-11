@@ -1,4 +1,5 @@
-"""Small HTTP API over the tracker, with agent runs handed to the Celery worker.
+"""Small HTTP API over the tracker, with agent runs handed to the Celery worker, plus the web interface
+(jobhunt/web.py: HTML pages at / and /ui/...).
 
   JOBHUNT_AUTH=none flask --app jobhunt.api run --port 8000      # local development only
   docker compose up                                              # behind oauth2-proxy with GitHub login
@@ -32,19 +33,21 @@ import os
 import re
 from datetime import date
 from typing import Any
+from urllib.parse import urlsplit
 
 from celery.result import AsyncResult
 from flask import Flask, abort, g, jsonify, request, send_file, url_for
 from flask_limiter import Limiter
 from werkzeug.exceptions import HTTPException
 
-from . import followups, learning, storage
+from . import followups, learning, storage, web
 from .config import ensure_dirs
 from .security import redis_url, secret
 
 DOC_FIELDS = {"resume": "resume_path", "letter": "letter_path"}
 EDITABLE = ("status", "reason", "applied_date", "notes")
 AUTH_MODES = ("proxy", "api_key", "none")
+MUTATING = ("POST", "PATCH", "PUT", "DELETE")
 
 # Input limits. Text sent here ends up in agent prompts and files, so it is capped (and capping also shrinks
 # what a prompt-injection payload can carry).
@@ -61,6 +64,10 @@ SECURITY_HEADERS = {
     "Cache-Control": "no-store",
     "Cross-Origin-Resource-Policy": "same-origin",
 }
+# The web pages need their own stylesheet and forms that post back to this site; still no scripts at all.
+UI_CSP = (
+    "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+)
 
 audit = logging.getLogger("jobhunt.audit")
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
@@ -152,9 +159,16 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             g.user = "api-key"
         else:
             g.user = "anonymous"
-        # Mutations must be JSON: an HTML form on another site can't send that without a CORS preflight (CSRF).
-        if request.method in ("POST", "PATCH", "PUT", "DELETE") and not request.is_json:
-            abort(415, "send Content-Type: application/json")
+        if request.method in MUTATING:
+            if request.blueprint == "ui":
+                # The web forms are plain HTML forms, so they get a CSRF check: the browser must say the request
+                # came from a page on this site.
+                if not _same_origin():
+                    audit.warning("blocked cross-site form user=%s path=%s", _log_safe(g.user), _log_safe(request.path))
+                    abort(403, "cross-site form submission blocked")
+            elif not request.is_json:
+                # JSON API: an HTML form on another site can't send JSON without a CORS preflight (CSRF).
+                abort(415, "send Content-Type: application/json")
 
     limiter = Limiter(
         key_func=lambda: f"user:{g.user}" if getattr(g, "user", None) else f"ip:{request.remote_addr}",
@@ -169,6 +183,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     def harden_response(response):
         for name, value in SECURITY_HEADERS.items():
             response.headers.setdefault(name, value)
+        if request.blueprint == "ui" or request.endpoint == "static":
+            response.headers["Content-Security-Policy"] = UI_CSP
         if request.method not in ("GET", "HEAD", "OPTIONS") and request.endpoint != "health":
             audit.info(
                 "user=%s %s %s -> %s",
@@ -182,6 +198,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @app.errorhandler(HTTPException)
     def json_errors(e: HTTPException):
         # Unhandled exceptions arrive here as a generic 500: no stack traces or internals in the response.
+        if _wants_html():
+            return web.error_page(e)
         return jsonify(error=e.name, detail=e.description), e.code
 
     # ---------------- jobs ----------------
@@ -205,30 +223,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
     @app.patch("/jobs/<job_id>")
     def update_job(job_id: str):
-        job = _job_or_404(job_id)
         body = _json_object()
         if not any(k in body for k in EDITABLE):
             abort(400, f"send any of {list(EDITABLE)}")
-        status = body.get("status")
-        if status is not None and status not in storage.JOB_STATUSES:
-            abort(400, f"status must be one of {storage.JOB_STATUSES}")
-        applied = body.get("applied_date")
-        if applied is not None:
-            try:
-                date.fromisoformat(applied)
-            except (TypeError, ValueError):
-                abort(400, "applied_date must be YYYY-MM-DD")
-        reason = _text(body, "reason")
-        notes = _text(body, "notes")
-
-        updated = storage.update_job(job_id, status=status, decision_reason=reason, applied_date=applied, notes=notes)
-        if status and status != job.get("status") and status in storage.DECISION_FOR_STATUS:
-            learning.record_decision(
-                storage.DECISION_FOR_STATUS[status], reason or "no reason given", updated, source="api"
-            )
-        elif reason:
-            learning.record_decision("feedback", reason, updated, source="api")
-        return updated
+        return apply_job_update(_job_or_404(job_id), body, source="api")
 
     @app.get("/jobs/<job_id>/documents/<kind>")
     def download_document(job_id: str, kind: str):
@@ -246,50 +244,113 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
     # ---------------- background agent tasks ----------------
 
-    @app.post("/tasks/<kind>")
-    @limiter.limit(lambda: app.config["TASK_RATE_LIMIT"])
-    def start_task(kind: str):
-        from .worker import TASKS  # imported here so the read-only routes work without Celery configured
+    # Agent runs cost money. The limit is shared with the web form that starts tasks, so the two together
+    # can't start more than TASK_RATE_LIMIT.
+    task_limit = limiter.shared_limit(lambda: app.config["TASK_RATE_LIMIT"], scope="agent-tasks")
 
-        if kind not in TASKS:
-            abort(404, f"task kind must be one of {sorted(TASKS)}")
-        body = _json_object()
-        if kind == "search":
-            kwargs = {
-                "query": _text(body, "query", required=True),
-                "location": _text(body, "location"),
-                "notes": _text(body, "notes"),
-            }
-        elif kind == "research":
-            job_id = body.get("job_id")
-            if job_id:
-                _job_or_404(job_id)
-            kwargs = {"company": _text(body, "company", required=True), "job_id": job_id}
-        else:
-            job_id = body.get("job_id")
-            if not job_id:
-                abort(400, "'job_id' is required")
-            kwargs = {"job_id": _job_or_404(job_id)["id"]}
-        result = TASKS[kind].delay(**kwargs)
-        status_url = url_for("task_status", task_id=result.id)
-        return {"task_id": result.id, "kind": kind, "status_url": status_url}, 202, {"Location": status_url}
+    @app.post("/tasks/<kind>")
+    @task_limit
+    def start_task(kind: str):
+        task_id = enqueue_task(kind, _json_object())
+        status_url = url_for("task_status", task_id=task_id)
+        return {"task_id": task_id, "kind": kind, "status_url": status_url}, 202, {"Location": status_url}
 
     @app.get("/tasks/<task_id>")
     def task_status(task_id: str):
-        if not TASK_ID_RE.fullmatch(task_id):
-            abort(404, "unknown task id")
-        from .worker import celery_app
+        return task_state(task_id)
 
-        res = AsyncResult(task_id, app=celery_app)
-        # Celery reports unknown ids as PENDING too; it can't tell "queued" from "never existed".
-        out: dict[str, Any] = {"task_id": task_id, "state": res.state}
-        if res.state == "SUCCESS":
-            out["result"] = res.result
-        elif res.state == "FAILURE":
-            out["error"] = f"{type(res.result).__name__}: {str(res.result)[:300]}"
-        return out
-
+    web.register(app, task_limit)
     return app
+
+
+# ---------------- shared by the JSON routes and the web pages ----------------
+
+
+def apply_job_update(job: dict[str, Any], body: Any, source: str) -> dict[str, Any]:
+    """Validate and save edits to a job; status changes and reasons also feed the learning log."""
+    status = body.get("status") or None
+    if status is not None and status not in storage.JOB_STATUSES:
+        abort(400, f"status must be one of {storage.JOB_STATUSES}")
+    applied = body.get("applied_date") or None
+    if applied is not None:
+        try:
+            date.fromisoformat(applied)
+        except (TypeError, ValueError):
+            abort(400, "applied_date must be YYYY-MM-DD")
+    reason = _text(body, "reason")
+    notes = _text(body, "notes")
+
+    updated = storage.update_job(job["id"], status=status, decision_reason=reason, applied_date=applied, notes=notes)
+    if status and status != job.get("status") and status in storage.DECISION_FOR_STATUS:
+        learning.record_decision(
+            storage.DECISION_FOR_STATUS[status], reason or "no reason given", updated, source=source
+        )
+    elif reason:
+        learning.record_decision("feedback", reason, updated, source=source)
+    return updated
+
+
+def enqueue_task(kind: str, body: Any) -> str:
+    """Validate the input for an agent task, hand it to the worker and return the task id."""
+    from .worker import TASKS  # imported here so the read-only routes work without Celery configured
+
+    if kind not in TASKS:
+        abort(404, f"task kind must be one of {sorted(TASKS)}")
+    if kind == "search":
+        kwargs = {
+            "query": _text(body, "query", required=True),
+            "location": _text(body, "location"),
+            "notes": _text(body, "notes"),
+        }
+    elif kind == "research":
+        job_id = body.get("job_id") or None
+        if job_id:
+            _job_or_404(job_id)
+        kwargs = {"company": _text(body, "company", required=True), "job_id": job_id}
+    else:
+        job_id = body.get("job_id")
+        if not job_id:
+            abort(400, "'job_id' is required")
+        kwargs = {"job_id": _job_or_404(job_id)["id"]}
+    return TASKS[kind].delay(**kwargs).id
+
+
+def task_state(task_id: str) -> dict[str, Any]:
+    if not TASK_ID_RE.fullmatch(task_id):
+        abort(404, "unknown task id")
+    from .worker import celery_app
+
+    res = AsyncResult(task_id, app=celery_app)
+    # Celery reports unknown ids as PENDING too; it can't tell "queued" from "never existed".
+    out: dict[str, Any] = {"task_id": task_id, "state": res.state}
+    if res.state == "SUCCESS":
+        out["result"] = res.result
+    elif res.state == "FAILURE":
+        out["error"] = f"{type(res.result).__name__}: {str(res.result)[:300]}"
+    return out
+
+
+def _same_origin() -> bool:
+    """CSRF check for form posts (OWASP: verify origin with standard headers).
+
+    Browsers set Sec-Fetch-Site and Origin themselves and pages can't forge them. Requests with neither header
+    (not a browser form) are refused, so this fails closed.
+    """
+    site = request.headers.get("Sec-Fetch-Site")
+    if site is not None:
+        return site == "same-origin"
+    origin = request.headers.get("Origin")
+    if origin and origin != "null":
+        return urlsplit(origin).netloc == request.host
+    return False
+
+
+def _wants_html() -> bool:
+    if request.blueprint == "ui":
+        return True
+    if request.endpoint is None:  # unknown URL: answer a browser with a page, anything else with JSON
+        return request.accept_mimetypes.best_match(["application/json", "text/html"]) == "text/html"
+    return False
 
 
 def _job_or_404(job_id: Any) -> dict[str, Any]:

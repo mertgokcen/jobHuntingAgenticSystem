@@ -84,7 +84,17 @@ I got an interview invite from Stripe        # coach updates the tracker
 
 During an interview: answer normally, type `"""` for multi-line answers such as code, `/end` for the evaluation report, and `/abort` to quit without a report.
 
-## HTTP API and background worker
+## Web interface, HTTP API and background worker
+
+Open <http://localhost:8000> after `docker compose up` (or the local command below) for the web interface ([jobhunt/web.py](jobhunt/web.py)):
+
+- **Jobs:** every saved job, filterable by status, with fit score, location and saved date.
+- **Job page:** details and description, downloads for the tailored resume and letter, a form to change status, applied date, reason and notes, and buttons to write a tailored application or research the company.
+- **Run an agent:** start a job search or company research.
+- **Tasks:** agent runs started from these pages. A task's page refreshes itself until the run finishes, then shows the agents' answers.
+- **Follow-ups:** open questions and issues the agents left for you.
+
+The pages are plain server-rendered HTML with no JavaScript. They use the same login, validation and rate limits as the JSON API.
 
 A small Flask API ([jobhunt/api.py](jobhunt/api.py)) exposes the tracker and starts agent runs on a Celery worker ([jobhunt/worker.py](jobhunt/worker.py)), with Redis as the queue. Agent runs take minutes, so `POST /tasks/...` returns a task id right away and you poll `GET /tasks/<id>`.
 
@@ -118,7 +128,7 @@ docker compose --profile monitoring up flower   # task dashboard on http://127.0
 
 Requests go browser → oauth2-proxy (GitHub login and username allowlist) → API. The API and Redis sit on an internal network with no published port and no internet access. Containers run read-only, as a non-root user, with no Linux capabilities. Secrets are mounted as files under `/run/secrets/` and never appear in environment variables.
 
-To call the API from a script, sign in once in the browser, then reuse the `_oauth2_proxy` cookie, for example `curl -b "_oauth2_proxy=<value>" localhost:8000/jobs`. Mutations must send `Content-Type: application/json`, and starting tasks is limited to 20 per hour by default (`JOBHUNT_TASK_RATE_LIMIT`).
+To call the API from a script, sign in once in the browser, then reuse the `_oauth2_proxy` cookie, for example `curl -b "_oauth2_proxy=<value>" localhost:8000/jobs`. Mutations must send `Content-Type: application/json`. Starting tasks is limited to 20 per hour by default (`JOBHUNT_TASK_RATE_LIMIT`), counting the web interface and the API together.
 
 `./data`, `./output` and `./logs` are mounted into the containers, so the CLI and the API see the same files. All writes go through a file lock ([jobhunt/locking.py](jobhunt/locking.py)), but that lock doesn't reach across the Docker Desktop VM. While the worker is running, use `docker compose run --rm cli` instead of the CLI on your Mac.
 

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Run an agent{% endblock %}
+{% block content %}
+<h1>Run an agent</h1>
+<p class="muted">Agents run in the background and take a few minutes. Each run uses your Claude plan or API credits.</p>
+
+<div class="columns">
+  <section class="card">
+    <h2>Find jobs</h2>
+    <p class="muted small">Searches job boards and company career pages, scores each job against your profile and saves the good ones.</p>
+    <form method="post" action="{{ url_for('ui.start_task', kind='search') }}" class="stack">
+      <label>What are you looking for?
+        <input name="query" required maxlength="{{ max_len.query }}" placeholder="Senior data engineer">
+      </label>
+      <label><span>Where? <span class="muted">(optional)</span></span>
+        <input name="location" maxlength="{{ max_len.location }}" placeholder="Amsterdam or remote">
+      </label>
+      <label><span>Anything else? <span class="muted">(optional)</span></span>
+        <textarea name="notes" rows="3" maxlength="{{ max_len.notes }}" placeholder="No consultancies; English-speaking teams"></textarea>
+      </label>
+      <div><button type="submit">Start search</button></div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Research a company</h2>
+    <p class="muted small">Writes a short brief: what the company does, recent news, culture and what to ask in an interview.</p>
+    <form method="post" action="{{ url_for('ui.start_task', kind='research') }}" class="stack">
+      <label>Company
+        <input name="company" required maxlength="{{ max_len.company }}" placeholder="Acme">
+      </label>
+      <div><button type="submit">Start research</button></div>
+    </form>
+    <p class="muted small">To write a tailored resume and letter, open a job from the <a href="{{ url_for('ui.jobs') }}">job list</a>.</p>
+  </section>
+</div>
+{% endblock %}
