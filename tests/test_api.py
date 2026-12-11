@@ -6,45 +6,12 @@ from jobhunt.api import create_app
 
 @pytest.fixture
 def app():
-    return create_app({"TESTING": True})
+    return create_app({"TESTING": True, "AUTH_MODE": "none"})
 
 
 @pytest.fixture
 def client(app):
     return app.test_client()
-
-
-@pytest.fixture
-def eager_celery(monkeypatch):
-    """Run tasks inline with an in-memory result store, and fake the agent work."""
-    from jobhunt import runner, worker
-
-    worker.celery_app.conf.update(
-        task_always_eager=True,
-        task_eager_propagates=False,
-        task_store_eager_result=True,
-        result_backend="cache+memory://",
-        broker_url="memory://",
-    )
-    worker.celery_app.__dict__.pop("backend", None)  # drop the cached Redis backend
-    worker.celery_app._local.__dict__.pop("backend", None)
-    calls = []
-
-    async def fake_search(query, location=None, notes=None, log_label=None):
-        calls.append(("search", query, location))
-        return {"runs": [], "cost_usd": 0.1, "is_error": False}
-
-    async def fake_prepare(job_id, log_label=None):
-        calls.append(("tailor", job_id))
-        return {"runs": [], "cost_usd": 0.2, "is_error": False}
-
-    async def failing_research(company, job_id=None, log_label=None):
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(runner, "search_jobs", fake_search)
-    monkeypatch.setattr(runner, "prepare_application", fake_prepare)
-    monkeypatch.setattr(runner, "research_company", failing_research)
-    return calls
 
 
 def test_health(client):
@@ -88,7 +55,7 @@ def test_patch_validation(client, make_job):
     assert client.patch(f"/jobs/{job['id']}", json={"status": "hired"}).status_code == 400
     assert client.patch(f"/jobs/{job['id']}", json={"applied_date": "03/01/2026"}).status_code == 400
     assert client.patch(f"/jobs/{job['id']}", json={"unknown": 1}).status_code == 400
-    assert client.patch(f"/jobs/{job['id']}", data="not json").status_code == 400
+    assert client.patch(f"/jobs/{job['id']}", data="not json").status_code == 415  # must be JSON (CSRF)
     assert client.patch("/jobs/missing", json={"status": "applied"}).status_code == 404
 
 
@@ -154,3 +121,113 @@ def test_task_input_validation(client, eager_celery):
     assert client.post("/tasks/search", json={"query": "  "}).status_code == 400
     assert client.post("/tasks/research", json={"company": "Acme", "job_id": "missing"}).status_code == 404
     assert client.post("/tasks/unknown", json={}).status_code == 404
+
+
+# ---------------- security ----------------
+
+
+def test_app_refuses_to_start_without_auth():
+    with pytest.raises(RuntimeError, match="No API authentication configured"):
+        create_app({"TESTING": True, "API_KEY": None, "AUTH_MODE": None})
+
+
+@pytest.mark.parametrize(
+    "cfg, message",
+    [
+        ({"AUTH_MODE": "proxy", "ALLOWED_USERS": ""}, "JOBHUNT_ALLOWED_USERS"),
+        ({"AUTH_MODE": "api_key", "API_KEY": None}, "needs a key"),
+        ({"AUTH_MODE": "magic"}, "must be one of"),
+    ],
+)
+def test_incomplete_auth_config_fails_closed(cfg, message):
+    with pytest.raises(RuntimeError, match=message):
+        create_app({"TESTING": True, **cfg})
+
+
+@pytest.fixture
+def proxy_client():
+    app = create_app({"TESTING": True, "AUTH_MODE": "proxy", "ALLOWED_USERS": "Octocat, jane@example.com"})
+    return app.test_client()
+
+
+def test_proxy_mode_requires_identity_headers(proxy_client):
+    assert proxy_client.get("/health").status_code == 200
+    assert proxy_client.get("/jobs").status_code == 401
+
+
+def test_proxy_mode_allowlist(proxy_client):
+    assert proxy_client.get("/jobs", headers={"X-Forwarded-User": "octocat"}).status_code == 200  # case-insensitive
+    assert proxy_client.get("/jobs", headers={"X-Forwarded-Email": "jane@example.com"}).status_code == 200
+    assert proxy_client.get("/jobs", headers={"X-Forwarded-User": "mallory"}).status_code == 403
+
+
+def test_security_headers_on_every_response(client):
+    for r in (client.get("/health"), client.get("/jobs/zzzzzzzz")):
+        assert r.headers["X-Content-Type-Options"] == "nosniff"
+        assert r.headers["X-Frame-Options"] == "DENY"
+        assert "default-src 'none'" in r.headers["Content-Security-Policy"]
+        assert r.headers["Cache-Control"] == "no-store"
+
+
+def test_oversized_body_rejected(client, make_job):
+    job = make_job()
+    r = client.patch(f"/jobs/{job['id']}", json={"notes": "x" * 70_000})
+    assert r.status_code == 413
+
+
+def test_field_length_and_type_limits(client, make_job, eager_celery):
+    job = make_job()
+    assert client.patch(f"/jobs/{job['id']}", json={"reason": "x" * 2001}).status_code == 400
+    assert client.patch(f"/jobs/{job['id']}", json={"notes": ["not", "a", "string"]}).status_code == 400
+    assert client.post("/tasks/search", json={"query": "q" * 201}).status_code == 400
+    assert eager_celery == []
+
+
+def test_malformed_ids_rejected(client, eager_celery):
+    assert client.get("/jobs/../../etc").status_code == 404
+    assert client.get("/jobs/ABCDEF12").status_code == 404
+    assert client.post("/tasks/tailor", json={"job_id": {"$ne": 1}}).status_code == 404
+    assert client.get("/tasks/not-a-uuid").status_code == 404
+
+
+def test_task_creation_is_rate_limited(eager_celery):
+    app = create_app({"TESTING": True, "AUTH_MODE": "none", "TASK_RATE_LIMIT": "2 per hour"})
+    client = app.test_client()
+    codes = [client.post("/tasks/search", json={"query": "python"}).status_code for _ in range(3)]
+    assert codes == [202, 202, 429]
+    assert client.get("/jobs").status_code == 200  # other routes keep working
+
+
+def test_mutations_are_audit_logged(client, make_job, caplog):
+    job = make_job()
+    with caplog.at_level("INFO", logger="jobhunt.audit"):
+        client.patch(f"/jobs/{job['id']}", json={"status": "applied"})
+    assert any("PATCH" in r.message and job["id"] in r.message for r in caplog.records)
+
+
+def test_internal_errors_hide_details(monkeypatch):
+    client = create_app({"AUTH_MODE": "none"}).test_client()  # not TESTING: that mode re-raises on purpose
+
+    def boom():
+        raise RuntimeError("secret internal detail")
+
+    monkeypatch.setattr(storage, "load_jobs", boom)
+    r = client.get("/jobs")
+    assert r.status_code == 500
+    assert "secret internal detail" not in r.get_data(as_text=True)
+
+
+def test_audit_log_cannot_be_forged_with_line_breaks(proxy_client, caplog):
+    forged = "/jobs%0a2026-01-01 jobhunt.audit user=admin PATCH /jobs/x -> 200"
+    with caplog.at_level("INFO", logger="jobhunt.audit"):
+        proxy_client.get(forged, headers={"X-Forwarded-User": "mallory"})
+    denied = [r.getMessage() for r in caplog.records if r.getMessage().startswith("denied")]
+    assert denied and all("\n" not in m and "\r" not in m for m in denied)
+    assert "\\n" in denied[0]  # the break is shown escaped, not executed
+
+
+def test_log_safe_strips_control_characters_and_caps_length():
+    from jobhunt.api import _log_safe
+
+    assert _log_safe("a\r\nb\x00c\x1bd") == "a\\r\\nb?c?d"
+    assert len(_log_safe("x" * 500)) == 200

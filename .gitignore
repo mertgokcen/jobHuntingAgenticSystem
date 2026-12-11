@@ -17,3 +17,6 @@ logs/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/
+
+# Secret files for docker compose (scripts/init-secrets.sh). Never commit.
+secrets/

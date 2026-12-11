@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {% block head %}{% endblock %}
+  <title>{% block title %}Job hunt{% endblock %} · Job hunt</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('ui.jobs') }}">Job hunt</a>
+    <nav>
+      <a href="{{ url_for('ui.jobs') }}">Jobs</a>
+      <a href="{{ url_for('ui.run') }}">Run an agent</a>
+      <a href="{{ url_for('ui.tasks') }}">Tasks</a>
+      <a href="{{ url_for('ui.followups_page') }}">Follow-ups</a>
+    </nav>
+    <div class="who">
+      {% if user and user != "anonymous" %}<span>{{ user }}</span>{% endif %}
+      {% if sign_out %}<a href="/oauth2/sign_out">Sign out</a>{% endif %}
+    </div>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

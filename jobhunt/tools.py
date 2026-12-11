@@ -15,6 +15,7 @@ from claude_agent_sdk import create_sdk_mcp_server, tool
 
 from . import companies, followups, learning, storage
 from .docx_writer import FORMAT_RULES, markdown_to_docx
+from .security import UnsafeURLError, safe_async_client
 
 SERVER_NAME = "jobhunt"
 HTTP_TIMEOUT = 20.0
@@ -129,7 +130,7 @@ async def search_job_apis(args: dict[str, Any]) -> dict[str, Any]:
     limit = max(1, min(int(args.get("limit") or 15), 50))
     results: list[dict] = []
     errors: list[str] = []
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=UA, follow_redirects=True) as client:
+    async with safe_async_client(timeout=HTTP_TIMEOUT, headers=UA, follow_redirects=True) as client:
         if "remotive" in sources:
             try:
                 results += await _remotive(client, query, limit)
@@ -174,7 +175,7 @@ async def search_company_board(args: dict[str, Any]) -> dict[str, Any]:
         return _err("board is required")
     company = {"name": args.get("board") or args.get("tenant"), "ats": ats}
     limit = max(1, min(int(args.get("limit") or 25), 100))
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers=companies.UA, follow_redirects=True) as client:
+    async with safe_async_client(timeout=HTTP_TIMEOUT, headers=companies.UA, follow_redirects=True) as client:
         res = await companies.fetch_company_jobs(
             client, company, args.get("keyword") or "", bool(args.get("netherlands_only")), limit
         )
@@ -283,6 +284,8 @@ async def fetch_job_posting(args: dict[str, Any]) -> dict[str, Any]:
         )
         return _err(f"HTTP {code}; try WebFetch instead (logged to issues_to_check.md)")
     except httpx.HTTPError as e:
+        if isinstance(e.__cause__, UnsafeURLError):  # internal/non-public address: not a site problem for the user
+            return _err(f"{e}. Only public job posting URLs can be fetched.")
         followups.add_site_failure("site_unreachable", url, type(e).__name__, "system (fetch_job_posting)")
         return _err(f"{type(e).__name__}; try WebFetch instead (logged to issues_to_check.md)")
     if len(text) < 200:

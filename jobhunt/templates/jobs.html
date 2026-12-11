@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Jobs{% endblock %}
+{% block content %}
+<div class="heading">
+  <h1>Jobs</h1>
+  <a class="button" href="{{ url_for('ui.run') }}">Find jobs</a>
+</div>
+
+{% if open_followups %}
+<p class="notice">The agents left {{ open_followups }} open question{{ "s" if open_followups != 1 }} or issue{{ "s" if open_followups != 1 }} for you. <a href="{{ url_for('ui.followups_page') }}">See follow-ups</a></p>
+{% endif %}
+
+<nav class="filters" aria-label="Filter by status">
+  <a href="{{ url_for('ui.jobs') }}" {% if not status %}aria-current="page"{% endif %}>All <span class="count">{{ total }}</span></a>
+  {% for s in statuses %}
+  <a href="{{ url_for('ui.jobs', status=s) }}" {% if status == s %}aria-current="page"{% endif %}>{{ s|capitalize }} <span class="count">{{ counts.get(s, 0) }}</span></a>
+  {% endfor %}
+</nav>
+
+{% if jobs %}
+<table>
+  <thead>
+    <tr><th>Company</th><th>Role</th><th>Location</th><th class="num">Fit</th><th>Status</th><th>Saved</th></tr>
+  </thead>
+  <tbody>
+    {% for j in jobs %}
+    <tr>
+      <td>{{ j.company or "—" }}</td>
+      <td><a href="{{ url_for('ui.job', job_id=j.id) }}">{{ j.job_function or j.title or "Untitled" }}</a></td>
+      <td>{{ j.location or "" }}</td>
+      <td class="num">{{ j.fit_score if j.fit_score is not none else "" }}</td>
+      <td><span class="status status-{{ j.status }}">{{ j.status }}</span></td>
+      <td>{{ j.saved_at|day }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% elif total %}
+<p class="empty">No jobs with status “{{ status }}”.</p>
+{% else %}
+<p class="empty">No jobs saved yet. <a href="{{ url_for('ui.run') }}">Start a job search</a> and the jobs it finds will show up here.</p>
+{% endif %}
+{% endblock %}
