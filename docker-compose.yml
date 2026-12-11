@@ -114,7 +114,7 @@ services:
     restart: unless-stopped
 
   flower:
-    image: mher/flower:2.0
+    image: mher/flower:2.2
     profiles: ["monitoring"]
     # Flower has no login of its own and shows task inputs and results: localhost only, and off by default.
     entrypoint:
